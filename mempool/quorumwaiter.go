@@ -57,7 +57,11 @@ func (qw *quorumWaiter) run() {
 				stake := qw.committee.Stake(handler.name)
 				go func() {
 					select {
-					case <-handler.h:
+					case reply := <-handler.h:
+						// peers that rejected the batch don't count
+						if !isAck(reply) {
+							return
+						}
 						select {
 						case waitForQuorum <- stake:
 						case <-ctx.Done():

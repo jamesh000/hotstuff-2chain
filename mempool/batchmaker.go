@@ -60,8 +60,6 @@ func (bm *batchMaker) run() {
 	for {
 		select {
 		case tx := <-bm.rxTransaction:
-			log.Printf("Received transaction: %v\n", string(tx))
-
 			bm.currentBatchSize += uint64(len(tx))
 			bm.currentBatch = append(bm.currentBatch, tx)
 			if bm.currentBatchSize >= bm.batchSize {

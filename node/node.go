@@ -54,7 +54,11 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 		return nil, err
 	}
 
-	stateClient, err := state.Spawn(storePath+".state", *store, execution.TestExecutor{})
+	if committee.RootIssuer == (execution.UserID{}) {
+		return nil, fmt.Errorf("committee file %q has no root issuer", committeeFile)
+	}
+
+	stateClient, err := state.Spawn(storePath+".state", *store, execution.NewDACExecutor(committee.RootIssuer))
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +78,7 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 		*store,
 		consensusToMempoolCh,
 		mempoolToConsensusCh,
+		execution.ValidateTransaction,
 	)
 
 	consensus.SpawnConsensus(

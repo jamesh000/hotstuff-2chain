@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
@@ -215,10 +216,16 @@ func generateCommittee(ctx context.Context, cmd *cli.Command) error {
 	mempoolCommitee := mempool.NewCommittee(memAuthorityInfos, 1)
 	bootstrapNodes := []string{bsNode}
 
+	rootIssuer, _, err := client.LoadOrCreateUserKey("root_issuer.key")
+	if err != nil {
+		return err
+	}
+
 	newCommittee := node.Committee{
 		Consensus:      consensusCommittee,
 		Mempool:        mempoolCommitee,
 		BootstrapPeers: bootstrapNodes,
+		RootIssuer:     rootIssuer.ID,
 	}
 
 	node.WriteJSON("testcommittee.cmt", newCommittee)

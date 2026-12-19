@@ -1,4 +1,7 @@
-package execution
+// Package testexec is a trivial, unsigned executor used to test the state
+// module and consensus independently of the real application. It must not be
+// used by a running node.
+package testexec
 
 import (
 	"encoding/binary"
@@ -7,6 +10,7 @@ import (
 
 	jmt "github.com/jamesh000/SimpleJMT"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
+	"github.com/jamesh000/hotstuff-2chain/execution"
 )
 
 // Testing transaction format. Transactions are unsigned for now, so anyone can
@@ -97,7 +101,7 @@ func (tx Transaction) String() string {
 }
 
 // AccountKey returns the state key of an account.
-func AccountKey(account crypto.PublicKey) Key {
+func AccountKey(account crypto.PublicKey) execution.Key {
 	return jmt.NewHash(account[:])
 }
 
@@ -117,8 +121,8 @@ func DecodeValue(data []byte) (uint64, error) {
 // TestExecutor executes the testing transaction format above.
 type TestExecutor struct{}
 
-func (TestExecutor) Execute(txs [][]byte, state StateReader) (WriteSet, error) {
-	writes := make(WriteSet)
+func (TestExecutor) Execute(txs [][]byte, state execution.StateReader) (execution.WriteSet, error) {
+	writes := make(execution.WriteSet)
 
 	for _, raw := range txs {
 		tx, err := DeserializeTransaction(raw)

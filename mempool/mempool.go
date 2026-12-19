@@ -1,6 +1,7 @@
 package mempool
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 
@@ -35,12 +36,21 @@ type CleanupMessage struct {
 
 func (msg CleanupMessage) consensusMempoolMessageMember() {}
 
+// Validator performs the stateless checks on a client transaction (format,
+// signature). Transactions failing it are dropped on arrival, and batches
+// containing one are rejected.
+type Validator func(tx []byte) error
+
+// AcceptAll is a Validator that accepts every transaction.
+func AcceptAll([]byte) error { return nil }
+
 type Mempool struct {
 	name        crypto.PublicKey
 	committee   Committee
 	parameters  Parameters
 	store       store.Store
 	txConsensus chan<- crypto.Digest
+	validate    Validator
 }
 
 func SpawnMempool(
@@ -51,13 +61,19 @@ func SpawnMempool(
 	store store.Store,
 	rxConsensus <-chan ConsensusMessage,
 	txConsensus chan<- crypto.Digest,
+	validate Validator,
 ) {
+	if validate == nil {
+		validate = AcceptAll
+	}
+
 	newMempool := Mempool{
 		name:        name,
 		committee:   committee,
 		parameters:  parameters,
 		store:       store,
 		txConsensus: txConsensus,
+		validate:    validate,
 	}
 
 	newMempool.handleConsensusMessages(rxConsensus, host)
@@ -90,7 +106,7 @@ func (mp *Mempool) handleClientsTransactions(host *network.RoutedHost) {
 	quorumWaiterCh := make(chan quorumWaiterMessage, channelCapacity)
 	processorCh := make(chan sealedBatch, channelCapacity)
 
-	network.SpawnReceiver(*host, txReceiverHandler{batchMakerCh}, protocol.ID(clientProtocol))
+	network.SpawnReceiver(*host, txReceiverHandler{batchMakerCh, mp.validate}, protocol.ID(clientProtocol))
 
 	names, addresses := mp.committee.BroadcastAddresses(mp.name)
 	spawnBatchMaker(
@@ -129,6 +145,7 @@ func (mp *Mempool) handleMempoolMessages(host *network.RoutedHost) {
 		mempoolReceiverHandler{
 			helperCh,
 			processorCh,
+			mp.validate,
 		},
 		protocol.ID(mempoolProtocol),
 	)
@@ -152,9 +169,17 @@ func (mp *Mempool) handleMempoolMessages(host *network.RoutedHost) {
 
 type txReceiverHandler struct {
 	txBatchMaker chan<- Transaction
+	validate     Validator
 }
 
 func (h txReceiverHandler) Dispatch(writer msgio.WriteCloser, msg []byte) error {
+	// Filter client transactions before batching, so our own batches are
+	// always accepted by honest peers
+	if err := h.validate(msg); err != nil {
+		log.Printf("Dropping invalid client transaction: %v\n", err)
+		return nil
+	}
+
 	h.txBatchMaker <- msg
 
 	return nil
@@ -163,23 +188,63 @@ func (h txReceiverHandler) Dispatch(writer msgio.WriteCloser, msg []byte) error 
 type mempoolReceiverHandler struct {
 	txHelper    chan<- helperRequest
 	txProcessor chan<- sealedBatch
+	validate    Validator
+}
+
+// Replies to mempool messages. Exactly one reply is sent per message, since
+// the reliable sender matches replies to messages in order.
+var (
+	ackReply  = []byte("Ack")
+	nackReply = []byte("Nack")
+)
+
+func isAck(reply []byte) bool {
+	return bytes.Equal(reply, ackReply)
 }
 
 func (h mempoolReceiverHandler) Dispatch(writer msgio.WriteCloser, msg []byte) error {
-	writer.WriteMsg([]byte("Ack"))
-
 	deserialized, err := DeserializeMempoolMessage(msg)
 	if err != nil {
+		writer.WriteMsg(nackReply)
 		return err
 	}
 
 	switch m := deserialized.(type) {
 	case *batchMessage:
+		// A batch is accepted or rejected as a whole, since its digest
+		// covers every transaction. Rejected batches are never stored, so
+		// we never vote for a block that includes one. This path also
+		// receives batches requested by the synchronizer.
+		if err := validateBatch(m.batch, h.validate); err != nil {
+			log.Printf("Rejecting batch %v: %v\n", crypto.NewDigest(m.batch), err)
+			writer.WriteMsg(nackReply)
+			return nil
+		}
+		writer.WriteMsg(ackReply)
 		h.txProcessor <- m.batch
 	case *requestMessage:
+		writer.WriteMsg(ackReply)
 		h.txHelper <- helperRequest{m.missing, m.origin}
 	default:
+		writer.WriteMsg(nackReply)
 		return fmt.Errorf("Invalid mempool message type")
+	}
+
+	return nil
+}
+
+// validateBatch checks that a serialized batch is well formed and that every
+// transaction in it is valid.
+func validateBatch(data []byte, validate Validator) error {
+	batch, err := DeserializeBatch(data)
+	if err != nil {
+		return err
+	}
+
+	for i, tx := range batch {
+		if err := validate(tx); err != nil {
+			return fmt.Errorf("transaction %d: %w", i, err)
+		}
 	}
 
 	return nil

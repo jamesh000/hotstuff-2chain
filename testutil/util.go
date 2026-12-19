@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
@@ -31,7 +32,16 @@ func CreateBootstrap(t *testing.T) ([]string, error) {
 	return host.Addrs(), nil
 }
 
-// Helper function for creating the secrets and committee
+// RootIssuerKeyName is the name of the root issuer's key file, written by
+// CreateConfig next to the committee file.
+const RootIssuerKeyName = "root_issuer.key"
+
+// RootIssuerKey loads the root issuer key of a committee made by CreateConfig.
+func RootIssuerKey(committeeFile string) (client.UserKey, error) {
+	return client.ReadUserKey(filepath.Join(filepath.Dir(committeeFile), RootIssuerKeyName))
+}
+
+// Helper function for creating the secrets, root issuer and committee
 func CreateConfig(t *testing.T, count uint, bootstrapAddrs []string) (string, []string, error) {
 	dir := t.TempDir()
 
@@ -78,6 +88,14 @@ func CreateConfig(t *testing.T, count uint, bootstrapAddrs []string) (string, []
 		memAuthorityInfos = append(memAuthorityInfos, ithMemAuthority)
 	}
 
+	rootIssuer, err := client.GenerateUserKey()
+	if err != nil {
+		return "", nil, err
+	}
+	if err := client.WriteUserKey(filepath.Join(dir, RootIssuerKeyName), rootIssuer); err != nil {
+		return "", nil, err
+	}
+
 	consensusCommittee := consensus.NewCommittee(authorityInfos, 1)
 	mempoolCommitee := mempool.NewCommittee(memAuthorityInfos, 1)
 
@@ -85,6 +103,7 @@ func CreateConfig(t *testing.T, count uint, bootstrapAddrs []string) (string, []
 		Consensus:      consensusCommittee,
 		Mempool:        mempoolCommitee,
 		BootstrapPeers: bootstrapAddrs,
+		RootIssuer:     rootIssuer.ID,
 	}
 
 	committeeFile := filepath.Join(dir, "committee")

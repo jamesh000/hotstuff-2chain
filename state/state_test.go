@@ -7,7 +7,7 @@ import (
 
 	jmt "github.com/jamesh000/SimpleJMT"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
-	"github.com/jamesh000/hotstuff-2chain/execution"
+	"github.com/jamesh000/hotstuff-2chain/execution/testexec"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
 	"github.com/jamesh000/hotstuff-2chain/store"
 )
@@ -36,7 +36,7 @@ func newHarness(t *testing.T) *harness {
 }
 
 func (h *harness) open() {
-	c, err := Spawn(filepath.Join(h.dir, "state"), *h.store, execution.TestExecutor{})
+	c, err := Spawn(filepath.Join(h.dir, "state"), *h.store, testexec.TestExecutor{})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func (h *harness) open() {
 
 // batch builds a batch of transactions and returns its digest. If write is
 // false the batch is not stored yet.
-func (h *harness) batch(write bool, txs ...execution.Transaction) (crypto.Digest, []byte) {
+func (h *harness) batch(write bool, txs ...testexec.Transaction) (crypto.Digest, []byte) {
 	raw := make(mempool.Batch, 0, len(txs))
 	for _, tx := range txs {
 		raw = append(raw, tx.Serialize())
@@ -106,7 +106,7 @@ func newReference() *reference {
 func (r *reference) apply(t *testing.T, version jmt.Version, values map[crypto.PublicKey]uint64) crypto.Digest {
 	updates := make(map[jmt.Hash]jmt.Hash)
 	for pk, v := range values {
-		updates[execution.AccountKey(pk)] = jmt.NewHash(execution.EncodeValue(v))
+		updates[testexec.AccountKey(pk)] = jmt.NewHash(testexec.EncodeValue(v))
 	}
 	root, err := r.tree.BatchUpdate(r.version, version, updates)
 	if err != nil {
@@ -125,7 +125,7 @@ func TestLinearChain(t *testing.T) {
 		t.Fatalf("genesis root %v, want empty root", got)
 	}
 
-	p1, _ := h.batch(true, execution.NewSetTransaction(a, 10), execution.NewIncrementTransaction(b))
+	p1, _ := h.batch(true, testexec.NewSetTransaction(a, 10), testexec.NewIncrementTransaction(b))
 	b1 := block("b1", crypto.Digest{}, 1, p1)
 	h.state.Execute(b1)
 	if got, want := h.mustRoot(b1.Digest, b1.Round), ref.apply(t, 1, map[crypto.PublicKey]uint64{a: 10, b: 1}); got != want {
@@ -133,7 +133,7 @@ func TestLinearChain(t *testing.T) {
 	}
 
 	// increments read the parent state and earlier writes in the same block
-	p2, _ := h.batch(true, execution.NewIncrementTransaction(a), execution.NewIncrementTransaction(a), execution.NewIncrementTransaction(b))
+	p2, _ := h.batch(true, testexec.NewIncrementTransaction(a), testexec.NewIncrementTransaction(a), testexec.NewIncrementTransaction(b))
 	b2 := block("b2", b1.Digest, 3, p2)
 	h.state.Execute(b2)
 	if got, want := h.mustRoot(b2.Digest, b2.Round), ref.apply(t, 3, map[crypto.PublicKey]uint64{a: 12, b: 2}); got != want {
@@ -150,7 +150,7 @@ func TestLinearChain(t *testing.T) {
 	// commit part of the chain, then keep executing on top of disk state
 	h.state.Commit(b1.Digest)
 	h.state.Commit(b2.Digest)
-	p4, _ := h.batch(true, execution.NewIncrementTransaction(a))
+	p4, _ := h.batch(true, testexec.NewIncrementTransaction(a))
 	b4 := block("b4", b3.Digest, 5, p4)
 	h.state.Execute(b4)
 	if got, want := h.mustRoot(b4.Digest, b4.Round), ref.apply(t, 5, map[crypto.PublicKey]uint64{a: 13}); got != want {
@@ -173,7 +173,7 @@ func TestLinearChain(t *testing.T) {
 		t.Fatalf("root after reopen %v, want %v", got, want)
 	}
 
-	p5, _ := h.batch(true, execution.NewIncrementTransaction(a))
+	p5, _ := h.batch(true, testexec.NewIncrementTransaction(a))
 	b5 := block("b5", b4.Digest, 6, p5)
 	h.state.Execute(b5)
 	if got, want := h.mustRoot(b5.Digest, b5.Round), ref.apply(t, 6, map[crypto.PublicKey]uint64{a: 14}); got != want {
@@ -185,14 +185,14 @@ func TestForks(t *testing.T) {
 	h := newHarness(t)
 	a := account(1)
 
-	p1, _ := h.batch(true, execution.NewSetTransaction(a, 1))
+	p1, _ := h.batch(true, testexec.NewSetTransaction(a, 1))
 	b1 := block("b1", crypto.Digest{}, 1, p1)
 	h.state.Execute(b1)
 
 	// two conflicting blocks in the same round (equivocation) and one in a
 	// later round, all extending b1
-	pa, _ := h.batch(true, execution.NewIncrementTransaction(a))
-	pb, _ := h.batch(true, execution.NewSetTransaction(a, 100))
+	pa, _ := h.batch(true, testexec.NewIncrementTransaction(a))
+	pb, _ := h.batch(true, testexec.NewSetTransaction(a, 100))
 	forkA := block("forkA", b1.Digest, 2, pa)
 	forkB := block("forkB", b1.Digest, 2, pb)
 	forkC := block("forkC", b1.Digest, 3, pa)
@@ -201,7 +201,7 @@ func TestForks(t *testing.T) {
 	h.state.Execute(forkC)
 
 	// children of each fork see their own fork's state
-	pInc, _ := h.batch(true, execution.NewIncrementTransaction(a))
+	pInc, _ := h.batch(true, testexec.NewIncrementTransaction(a))
 	childA := block("childA", forkA.Digest, 4, pInc)
 	childB := block("childB", forkB.Digest, 4, pInc)
 	h.state.Execute(childA)
@@ -249,7 +249,7 @@ func TestWaiting(t *testing.T) {
 	a := account(1)
 
 	// payload not available yet
-	p1, data := h.batch(false, execution.NewSetTransaction(a, 5))
+	p1, data := h.batch(false, testexec.NewSetTransaction(a, 5))
 	b1 := block("b1", crypto.Digest{}, 1, p1)
 	b2 := block("b2", b1.Digest, 2)
 

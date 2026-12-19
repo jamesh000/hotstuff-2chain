@@ -8,6 +8,7 @@ import (
 
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
+	"github.com/jamesh000/hotstuff-2chain/execution"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
 	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
 )
@@ -16,6 +17,8 @@ type Committee struct {
 	Consensus      consensus.Committee `json:"consensus"`
 	Mempool        mempool.Committee   `json:"mempool"`
 	BootstrapPeers []string            `json:"bspeers"`
+	// RootIssuer is the only user allowed to register devices
+	RootIssuer execution.UserID `json:"rootissuer"`
 }
 
 type SerializablePeerKey struct {
