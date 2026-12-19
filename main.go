@@ -40,8 +40,15 @@ func main() {
 				Action: genSecrets,
 			},
 			{
-				Name:   "bootstrapper",
-				Usage:  "Run a bootstrapper node",
+				Name:  "bootstrapper",
+				Usage: "Run a bootstrapper node",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:    "keyfile",
+						Aliases: []string{"k"},
+						Usage:   "libp2p key file; loaded if it exists, otherwise a new key is generated and written to it (omit for an ephemeral key)",
+					},
+				},
 				Action: bootstrapper,
 			},
 			{
