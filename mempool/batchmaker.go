@@ -60,6 +60,8 @@ func (bm *batchMaker) run() {
 	for {
 		select {
 		case tx := <-bm.rxTransaction:
+			log.Printf("Received transaction: %v\n", string(tx))
+
 			bm.currentBatchSize += uint64(len(tx))
 			bm.currentBatch = append(bm.currentBatch, tx)
 			if bm.currentBatchSize >= bm.batchSize {
@@ -116,6 +118,8 @@ func DeserializeBatch(data []byte) (Batch, error) {
 }
 
 func (bm *batchMaker) seal() {
+	log.Println("Sealing batch...")
+
 	sealed := SerializeBatch(bm.currentBatch)
 	bm.currentBatch = make(Batch, 0, 2*bm.batchSize)
 

@@ -122,12 +122,13 @@ func (c reliableConnection) run() {
 				}
 			}
 		} else {
+			log.Printf("Outgoing connection established with %v\n", c.address)
+
 			delay = c.retryDelay
 			retry = 0
 
-			if err := c.keepAlive(stream); err != nil {
-				log.Printf("Connection to peer %v closed: %v\n", c.address, err)
-			}
+			err := c.keepAlive(stream)
+			log.Printf("%v\n", err)
 		}
 	}
 }
