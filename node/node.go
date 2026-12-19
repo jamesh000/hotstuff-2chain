@@ -93,38 +93,57 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 	return &Node{commit, *store}, nil
 }
 
+// Commits returns the channel of blocks as they are committed. It is closed
+// when the node shuts down.
+func (n *Node) Commits() <-chan consensus.Block {
+	return n.commit
+}
+
+// BatchTransactions reads a committed batch from the store and deserializes
+// its transactions. It returns an error if the batch is missing from the
+// store or any of its transactions fail to deserialize.
+func (n *Node) BatchTransactions(digest crypto.Digest) ([]execution.Transaction, error) {
+	batchBytes, err := n.store.Read(digest[:])
+	if err != nil {
+		return nil, fmt.Errorf("failed to read batch %v from store: %w", digest, err)
+	}
+	if batchBytes == nil {
+		return nil, fmt.Errorf("batch %v is not in the store", digest)
+	}
+
+	batch, err := mempool.DeserializeBatch(*batchBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to deserialize batch %v: %w", digest, err)
+	}
+
+	txs := make([]execution.Transaction, 0, len(batch))
+	for _, tx := range batch {
+		parsed, err := execution.DeserializeTransaction(tx)
+		if err != nil {
+			return nil, fmt.Errorf("invalid transaction in batch %v: %w", digest, err)
+		}
+		txs = append(txs, parsed)
+	}
+
+	return txs, nil
+}
+
 func (n *Node) ProcessBlocks() {
 	log.Println("STARTED PROCESSING BLOCKS")
 	w := bufio.NewWriter(os.Stdout)
-	for block := range n.commit {
+	for block := range n.Commits() {
 		fmt.Fprintf(w, "%v HAS BEEN COMMITTED!\n", block)
 		fmt.Fprintln(w, "It contains the following batches:")
 		for _, digest := range block.Payload {
 			fmt.Fprintf(w, "Batch %v:\n", digest)
 
-			batchBytes, err := n.store.Read(digest[:])
+			txs, err := n.BatchTransactions(digest)
 			if err != nil {
-				fmt.Fprintln(w, "Failed to read batch from store")
+				fmt.Fprintf(w, "  %v\n", err)
 				continue
 			}
 
-			if batchBytes == nil {
-				fmt.Fprintln(w, "We don't have this batch in our store")
-				continue
-			}
-
-			batch, err := mempool.DeserializeBatch(*batchBytes)
-			if err != nil {
-				fmt.Fprintln(w, "Failed to deserialize batch")
-				continue
-			}
-
-			for _, tx := range batch {
-				parsed, err := execution.DeserializeTransaction(tx)
-				if err != nil {
-					fmt.Fprintf(w, "  (invalid transaction: %v)\n", err)
-					continue
-				}
+			for _, parsed := range txs {
 				fmt.Fprintf(w, "  %v\n", parsed)
 			}
 		}

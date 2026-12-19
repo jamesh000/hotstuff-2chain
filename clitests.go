@@ -107,14 +107,23 @@ func genSecrets(ctx context.Context, cmd *cli.Command) error {
 }
 
 func bootstrapper(ctx context.Context, cmd *cli.Command) error {
-	priv, _, err := libp2pcrypto.GenerateEd25519Key(rand.Reader)
+	var priv libp2pcrypto.PrivKey
+	var err error
+
+	if keyFile := cmd.String("keyfile"); keyFile != "" {
+		priv, err = network.LoadOrCreatePeerKey(keyFile)
+	} else {
+		priv, _, err = libp2pcrypto.GenerateEd25519Key(rand.Reader)
+	}
 	if err != nil {
-		panic(err)
+		return err
 	}
 
-	host, err := network.NewRoutedHost(context.Background(), "/ip4/0.0.0.0/tcp/0", priv, nil)
+	port := cmd.Int("port")
+
+	host, err := network.NewRoutedHost(context.Background(), network.ListenAddr(port), priv, nil)
 	if err != nil {
-		panic(err)
+		return err
 	}
 
 	host.PrintAddrs()
