@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 
 	libp2p "github.com/libp2p/go-libp2p"
 	kaddht "github.com/libp2p/go-libp2p-kad-dht"
@@ -15,6 +16,37 @@ import (
 	"github.com/libp2p/go-msgio"
 	multiaddr "github.com/multiformats/go-multiaddr"
 )
+
+// DefaultBootstrapPort is the TCP port a bootstrapper listens on when no
+// other port is specified.
+const DefaultBootstrapPort = 4001
+
+// ListenAddr builds a multiaddr that listens on all interfaces on the given
+// TCP port.
+func ListenAddr(port int) string {
+	return fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", port)
+}
+
+// TCPPortFromMultiaddr extracts the TCP port component from a multiaddr
+// string, such as a bootstrap peer address.
+func TCPPortFromMultiaddr(addr string) (int, error) {
+	ma, err := multiaddr.NewMultiaddr(addr)
+	if err != nil {
+		return 0, err
+	}
+
+	value, err := ma.ValueForProtocol(multiaddr.P_TCP)
+	if err != nil {
+		return 0, err
+	}
+
+	port, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, err
+	}
+
+	return port, nil
+}
 
 type RoutedHost struct {
 	node host.Host

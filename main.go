@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/jamesh000/hotstuff-2chain/client"
+	"github.com/jamesh000/hotstuff-2chain/network"
 	"github.com/urfave/cli/v3"
 )
 
@@ -16,14 +17,6 @@ func main() {
 			{
 				Name:  "test",
 				Usage: "Create a random committee and run consensus",
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					fmt.Println("Not implemented")
-					return nil
-				},
-			},
-			{
-				Name:  "run",
-				Usage: "Run a node",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					fmt.Println("Not implemented")
 					return nil
@@ -47,6 +40,12 @@ func main() {
 						Name:    "keyfile",
 						Aliases: []string{"k"},
 						Usage:   "libp2p key file; loaded if it exists, otherwise a new key is generated and written to it (omit for an ephemeral key)",
+					},
+					&cli.IntFlag{
+						Name:    "port",
+						Aliases: []string{"p"},
+						Usage:   "TCP port to listen on",
+						Value:   network.DefaultBootstrapPort,
 					},
 				},
 				Action: bootstrapper,
@@ -82,6 +81,53 @@ func main() {
 				Name:   "testcrypto",
 				Usage:  "Test the cryptography module",
 				Action: testCrypto,
+			},
+			{
+				Name:  "createfullcommittee",
+				Usage: "Generate a bootstrapper key, node secrets, and a committee file for a whole committee",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:    "dir",
+						Aliases: []string{"d"},
+						Usage:   "output directory for the committee's data",
+						Value:   "committee",
+					},
+					&cli.IntFlag{
+						Name:    "count",
+						Aliases: []string{"n"},
+						Usage:   "number of nodes in the committee",
+						Value:   secretCount,
+					},
+					&cli.StringFlag{
+						Name:  "bootstrap-host",
+						Usage: "address other nodes will use to reach the bootstrapper (hostname or IP)",
+						Value: "127.0.0.1",
+					},
+					&cli.IntFlag{
+						Name:  "bootstrap-port",
+						Usage: "TCP port the bootstrapper will listen on",
+						Value: network.DefaultBootstrapPort,
+					},
+				},
+				Action: createFullCommittee,
+			},
+			{
+				Name:      "run",
+				Usage:     "Run a node using a committee file and a secret file",
+				ArgsUsage: "<committee-file> <secret-file> <store-path>",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:  "params",
+						Usage: "optional parameter file (defaults to built-in defaults)",
+					},
+				},
+				Action: runNode,
+			},
+			{
+				Name:      "massrun",
+				Usage:     "Run the bootstrapper and every node of a committee created by createfullcommittee, all on this machine",
+				ArgsUsage: "<committee-dir>",
+				Action:    massRun,
 			},
 		},
 	}

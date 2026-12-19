@@ -119,7 +119,9 @@ func bootstrapper(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	host, err := network.NewRoutedHost(context.Background(), "/ip4/0.0.0.0/tcp/0", priv, nil)
+	port := cmd.Int("port")
+
+	host, err := network.NewRoutedHost(context.Background(), network.ListenAddr(port), priv, nil)
 	if err != nil {
 		return err
 	}
