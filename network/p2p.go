@@ -61,12 +61,14 @@ func (rh RoutedHost) String() string {
 	return rh.node.ID().String()
 }
 
+// Addrs returns the full dialable addresses of this host, each including a
+// /p2p/<id> suffix so they can be used directly as bootstrap peer addresses.
 func (rh RoutedHost) Addrs() []string {
 	multiaddrs := rh.node.Addrs()
 	addrs := make([]string, 0, len(multiaddrs))
 
 	for _, a := range multiaddrs {
-		addrs = append(addrs, a.String())
+		addrs = append(addrs, fmt.Sprintf("%s/p2p/%s", a, rh.node.ID()))
 	}
 
 	return addrs
