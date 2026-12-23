@@ -143,9 +143,12 @@ func (c *Core) commit(block Block) error {
 	c.lastCommittedRound = block.Round
 
 	for b := range toCommit.Iter() {
-		if len(b.Payload) != 0 {
-			log.Printf("Committed %v\n", b)
-		}
+		// debug
+		/*
+			if len(b.Payload) != 0 {
+				log.Printf("Committed %v\n", b)
+			}
+		*/
 
 		c.stateDriver.Commit(b.Digest())
 		c.txCommit <- b
@@ -246,7 +249,7 @@ func (c *Core) advanceRound(round Round) {
 	c.timer.Reset()
 
 	c.round = round + 1
-	log.Printf("Moved to round %v\n", c.round)
+	//log.Printf("Moved to round %v\n", c.round)
 
 	// cleanup the vote aggregator
 	c.aggregator.cleanup(c.round)

@@ -101,9 +101,6 @@ func (p Proposer) makeBlock(round Round, qc QC, tc *TC, stateRoot crypto.Digest)
 
 	block := NewBlock(qc, tc, p.name, round, payload, stateRoot, p.signatureService)
 
-	log.Printf("Created %v\n", block)
-	log.Printf("Broadcasting %v\n", block)
-
 	names, addresses := p.committee.BroadcastAddresses(p.name)
 
 	message, err := (proposeMessage{block}).SerializeConsensusMessage()
@@ -130,12 +127,10 @@ func (p Proposer) makeBlock(round Round, qc QC, tc *TC, stateRoot crypto.Digest)
 
 	for stake := range stakeCh {
 		totalStake += stake
-		log.Printf("Got ack, totalstake is %v, threshold is %v\n", totalStake, p.committee.QuorumThreshold())
 		if totalStake >= p.committee.QuorumThreshold() {
 			break
 		}
 	}
-	log.Printf("Got all acks, totalStake = %v\n", totalStake)
 }
 
 func (p Proposer) run() {
