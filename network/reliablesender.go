@@ -122,7 +122,7 @@ func (c reliableConnection) run() {
 				}
 			}
 		} else {
-			log.Printf("Outgoing connection established with %v\n", c.address)
+			//log.Printf("Outgoing connection established with %v\n", c.address)
 
 			delay = c.retryDelay
 			retry = 0
