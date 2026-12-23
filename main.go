@@ -72,9 +72,23 @@ func main() {
 			},
 			{
 				Name:  "txclient",
-				Usage: "Submit testing transactions to the mempool",
+				Usage: "Submit device registration and permission transactions to the mempool",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:    "committee",
+						Aliases: []string{"c"},
+						Usage:   "committee file",
+						Value:   "testcommittee.cmt",
+					},
+					&cli.StringFlag{
+						Name:    "key",
+						Aliases: []string{"k"},
+						Usage:   "user key file; loaded if it exists, otherwise a new key is generated and written to it",
+						Value:   "user.key",
+					},
+				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					return client.Run("testcommittee.cmt")
+					return client.Run(cmd.String("committee"), cmd.String("key"))
 				},
 			},
 			{

@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"io"
 
 	"github.com/cockroachdb/pebble"
 )
@@ -71,12 +72,8 @@ func NewStore(path string) (*Store, error) {
 					cmd.response <- StoreResult{nil, err}
 					continue
 				}
-				defer closer.Close()
 
-				responseVal := make(Value, len(val))
-				copy(responseVal, val)
-
-				cmd.response <- StoreResult{&responseVal, nil}
+				cmd.response <- StoreResult{copyAndClose(val, closer), nil}
 
 			case notifyReadCommand:
 				val, closer, err := db.Get(cmd.key)
@@ -92,12 +89,8 @@ func NewStore(path string) (*Store, error) {
 					cmd.response <- StoreResult{nil, err}
 					continue
 				}
-				defer closer.Close()
 
-				responseVal := make(Value, len(val))
-				copy(responseVal, val)
-
-				cmd.response <- StoreResult{&responseVal, nil}
+				cmd.response <- StoreResult{copyAndClose(val, closer), nil}
 
 			case closeCommand:
 				db.Close()
@@ -110,6 +103,15 @@ func NewStore(path string) (*Store, error) {
 			channel: channel,
 		},
 		nil
+}
+
+// copyAndClose copies a value returned by pebble and releases it. The store
+// goroutine never returns, so deferring the close would leak every read.
+func copyAndClose(val []byte, closer io.Closer) *Value {
+	responseVal := make(Value, len(val))
+	copy(responseVal, val)
+	closer.Close()
+	return &responseVal
 }
 
 func (s Store) Write(key Key, value Value) {

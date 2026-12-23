@@ -143,9 +143,12 @@ func (c *Core) commit(block Block) error {
 	c.lastCommittedRound = block.Round
 
 	for b := range toCommit.Iter() {
-		if len(b.Payload) != 0 {
-			log.Printf("Committed %v\n", b)
-		}
+		// debug
+		/*
+			if len(b.Payload) != 0 {
+				log.Printf("Committed %v\n", b)
+			}
+		*/
 
 		c.stateDriver.Commit(b.Digest())
 		c.txCommit <- b
@@ -180,8 +183,6 @@ func (c *Core) localTimeoutRound() error {
 }
 
 func (c *Core) handleVote(vote *vote) error {
-	log.Printf("Got vote = %v\n", vote)
-
 	if vote.round < c.round {
 		return nil
 	}
@@ -201,7 +202,6 @@ func (c *Core) handleVote(vote *vote) error {
 
 		// Make new block if we are the next leader
 		if c.name == c.leaderElector.getLeader(c.round) {
-			log.Printf("Made %v\n", qc)
 			c.generateProposal(nil)
 		}
 	}
@@ -209,8 +209,6 @@ func (c *Core) handleVote(vote *vote) error {
 }
 
 func (c *Core) handleTimeout(timeout *timeout) error {
-	log.Printf("Got %v\n", *timeout)
-
 	if timeout.round < c.round {
 		return nil
 	}
@@ -237,7 +235,6 @@ func (c *Core) handleTimeout(timeout *timeout) error {
 		c.network.Broadcast(addresses, message)
 
 		if c.name == c.leaderElector.getLeader(c.round) {
-			log.Printf("Made proposal with %v\n", tc)
 			c.generateProposal(tc)
 		}
 	}
@@ -252,7 +249,7 @@ func (c *Core) advanceRound(round Round) {
 	c.timer.Reset()
 
 	c.round = round + 1
-	log.Printf("Moved to round %v\n", c.round)
+	//log.Printf("Moved to round %v\n", c.round)
 
 	// cleanup the vote aggregator
 	c.aggregator.cleanup(c.round)
@@ -281,8 +278,6 @@ func (c *Core) processQC(qc *QC) {
 }
 
 func (c *Core) processBlock(block *Block) error {
-	log.Printf("Processing %v\n", block)
-
 	// Make sure we have the block's payload before executing it; if not, ask
 	// the mempool and wait for it.
 	if !c.mempoolDriver.verify(*block) {
@@ -362,13 +357,9 @@ func (c *Core) handleStateRoot(res stateRootResult) {
 func (c *Core) deliverVote(vote *vote, blockRound Round) {
 	nextLeader := c.leaderElector.getLeader(blockRound + 1)
 
-	// debugging
-	log.Printf("Voting %v\n", vote)
-
 	if nextLeader == c.name {
 		c.handleVote(vote)
 	} else {
-		log.Printf("Sending %v to %v\n", vote, nextLeader)
 		address, ok := c.committee.Address(nextLeader)
 		if !ok {
 			log.Printf("The next leader is not in the committee\n")
@@ -380,14 +371,11 @@ func (c *Core) deliverVote(vote *vote, blockRound Round) {
 			return
 		}
 		c.network.Send(address, message)
-		log.Println("Allegedly sent vote")
 	}
 }
 
 func (c *Core) handleProposal(block *Block) error {
 	digest := block.Digest()
-
-	log.Printf("Got block = %v\n", *block)
 
 	if block.Author != c.leaderElector.getLeader(block.Round) {
 		return fmt.Errorf("Wrong leader %v for block %v in round %v", block.Author, digest, block.Round)
@@ -417,7 +405,6 @@ func (c *Core) handleTC(tc TC) error {
 	c.advanceRound(tc.Round)
 
 	if c.name == c.leaderElector.getLeader(c.round) {
-		log.Printf("2Made proposal with %v\n", tc)
 		c.generateProposal(&tc)
 	}
 
@@ -434,15 +421,12 @@ func (c *Core) run() {
 	for {
 		var result error
 
-		log.Printf("Waiting again\n")
-
 		select {
 		case msg := <-c.rxMessage:
 			switch m := msg.(type) {
 			case *proposeMessage:
 				result = c.handleProposal(&m.block)
 			case *voteMessage:
-				log.Println("GOT REMOTE VOTE!!!!!!!!)()(*#)*")
 				result = c.handleVote(&m.vote)
 			case *timeoutMessage:
 				result = c.handleTimeout(&m.timeout)

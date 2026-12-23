@@ -25,7 +25,7 @@ type Receiver struct {
 func SpawnReceiver(host RoutedHost, handler MessageHandler, proto protocol.ID) {
 	host.node.SetStreamHandler(proto, func(stream network.Stream) {
 		peer := stream.Conn().RemotePeer()
-		log.Printf("Incoming connection establised with %v\n", peer)
+		//log.Printf("Incoming connection establised with %v\n", peer)
 		spawnRunner(stream, peer, handler)
 	})
 }

@@ -1,14 +1,15 @@
-package execution
+package testexec
 
 import (
 	"testing"
 
 	"github.com/jamesh000/hotstuff-2chain/crypto"
+	"github.com/jamesh000/hotstuff-2chain/execution"
 )
 
-type memState map[Key][]byte
+type memState map[execution.Key][]byte
 
-func (m memState) Get(key Key) ([]byte, error) {
+func (m memState) Get(key execution.Key) ([]byte, error) {
 	return m[key], nil
 }
 

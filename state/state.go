@@ -319,8 +319,9 @@ func (s *State) tryExecute(lb loadedBlock) {
 
 		delete(s.pending, info.Digest)
 		s.speculative[info.Digest] = block
-		log.Printf("State: executed %v (version %d, root %v, %d writes)\n",
-			info.Digest, block.version, crypto.Digest(block.root), len(block.values))
+		// debug
+		//log.Printf("State: executed %v (version %d, root %v, %d writes)\n",
+		//	info.Digest, block.version, crypto.Digest(block.root), len(block.values))
 
 		s.replyWaiters(info.Digest, RootResult{Root: crypto.Digest(block.root)})
 
@@ -448,7 +449,8 @@ func (s *State) processCommits() {
 		s.commitQueue = s.commitQueue[1:]
 		committedAny = true
 
-		log.Printf("State: committed %v (version %d, root %v)\n", digest, newTip.Version, crypto.Digest(newTip.Root))
+		// debug
+		//log.Printf("State: committed %v (version %d, root %v)\n", digest, newTip.Version, crypto.Digest(newTip.Root))
 	}
 
 	if committedAny {

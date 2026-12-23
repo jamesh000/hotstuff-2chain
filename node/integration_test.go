@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/execution"
 	"github.com/jamesh000/hotstuff-2chain/network"
@@ -45,13 +46,33 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 		nodes = append(nodes, n)
 	}
 
-	// The set of transactions we expect every node to eventually commit.
-	want := make([]execution.Transaction, 0, numNodes*2)
-	for i := range numNodes {
-		_, account := crypto.GenerateKeypair()
-		want = append(want, execution.NewSetTransaction(account, uint64(i+1)))
-		want = append(want, execution.NewIncrementTransaction(account))
+	// The set of transactions we expect every node to eventually commit: the
+	// root issuer registers a device to each user, who grants access to the
+	// next user.
+	rootIssuer, err := testutil.RootIssuerKey(committeeFile)
+	if err != nil {
+		t.Fatalf("failed to load root issuer key: %v", err)
 	}
+
+	users := make([]client.UserKey, numNodes)
+	for i := range users {
+		if users[i], err = client.GenerateUserKey(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := make([]execution.Transaction, 0, numNodes*2)
+	for i, user := range users {
+		var device execution.DeviceID
+		device[0] = byte(i + 1)
+		next := users[(i+1)%len(users)].ID
+		want = append(want, execution.NewDeviceRegistration(rootIssuer.Private, device, user.ID))
+		want = append(want, execution.NewPermissionGrant(user.Private, next, device, execution.PermAccess))
+	}
+
+	// A transaction with a bad signature, which the mempool must drop
+	forged := execution.NewDeviceRegistration(users[0].Private, execution.DeviceID{0xFF}, users[0].ID)
+	forged.Issuer = rootIssuer.ID
 
 	// Track, per node, which of the wanted transactions have been committed.
 	seen := make([]map[execution.Transaction]bool, len(nodes))
@@ -99,6 +120,7 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 		for _, tx := range want {
 			sender.LuckyBroadcast(addresses, tx.Serialize(), uint(len(addresses)))
 		}
+		sender.LuckyBroadcast(addresses, forged.Serialize(), uint(len(addresses)))
 	}
 
 	broadcastAll()
@@ -140,6 +162,14 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 			// client dialed a peer before it was reachable).
 			broadcastAll()
 		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for i := range nodes {
+		if seen[i][forged] {
+			t.Errorf("node %d committed a transaction with a bad signature", i)
 		}
 	}
 }

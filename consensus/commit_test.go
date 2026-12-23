@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jamesh000/hotstuff-2chain/execution"
+	"github.com/jamesh000/hotstuff-2chain/execution/testexec"
 	"github.com/jamesh000/hotstuff-2chain/state"
 	"github.com/jamesh000/hotstuff-2chain/store"
 )
@@ -34,7 +34,7 @@ func buildChain(t *testing.T, s *store.Store, rounds []Round) []Block {
 func commitOrder(t *testing.T, lastCommitted Round, chain []Block, target Block) []Round {
 	t.Helper()
 
-	stateClient, err := state.Spawn(filepath.Join(t.TempDir(), "state"), storeForTest, execution.TestExecutor{})
+	stateClient, err := state.Spawn(filepath.Join(t.TempDir(), "state"), storeForTest, testexec.TestExecutor{})
 	if err != nil {
 		t.Fatal(err)
 	}

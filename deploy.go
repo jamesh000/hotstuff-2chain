@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
@@ -24,10 +25,13 @@ import (
 //
 //	<dir>/bootstrap.key    libp2p key for the committee's bootstrapper
 //	<dir>/committee.cmt    the committee file (shared by every node)
+//	<dir>/root_issuer.key  user key of the committee's root issuer (the only user
+//	                       allowed to register devices)
 //	<dir>/secrets/secret_N.sc   per-node secret/key files
 //	<dir>/stores/store_N        per-node data stores (created at run time)
 const (
 	bootstrapKeyName  = "bootstrap.key"
+	rootIssuerKeyName = "root_issuer.key"
 	committeeFileName = "committee.cmt"
 	secretsDirName    = "secrets"
 	storesDirName     = "stores"
@@ -102,10 +106,19 @@ func createFullCommittee(ctx context.Context, cmd *cli.Command) error {
 		})
 	}
 
+	// Reuse an existing root issuer so rerunning in the same directory doesn't
+	// strand the devices registered with the old one
+	rootIssuerKeyFile := filepath.Join(dir, rootIssuerKeyName)
+	rootIssuer, _, err := client.LoadOrCreateUserKey(rootIssuerKeyFile)
+	if err != nil {
+		return fmt.Errorf("creating root issuer key: %w", err)
+	}
+
 	newCommittee := node.Committee{
 		Consensus:      consensus.NewCommittee(authorityInfos, 1),
 		Mempool:        mempool.NewCommittee(memAuthorityInfos, 1),
 		BootstrapPeers: []string{bootstrapAddr},
+		RootIssuer:     rootIssuer.ID,
 	}
 
 	committeeFile := filepath.Join(dir, committeeFileName)
@@ -117,6 +130,7 @@ func createFullCommittee(ctx context.Context, cmd *cli.Command) error {
 	fmt.Printf("  bootstrapper key: %s\n", bootstrapKeyFile)
 	fmt.Printf("  bootstrap address: %s\n", bootstrapAddr)
 	fmt.Printf("  committee file: %s\n", committeeFile)
+	fmt.Printf("  root issuer key: %s (user %v)\n", rootIssuerKeyFile, rootIssuer.ID)
 	fmt.Printf("  node secrets: %s/secret_0.sc .. secret_%d.sc\n", secretsDir, count-1)
 	fmt.Println("Copy this directory to run the committee locally (massrun) or distribute its files across machines (bootstrapper + run).")
 
