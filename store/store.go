@@ -53,7 +53,10 @@ func NewStore(path string) (*Store, error) {
 		for cmd := range channel {
 			switch cmd.t {
 			case writeCommand:
-				db.Set(cmd.key, cmd.value, pebble.Sync)
+				err := db.Set(cmd.key, cmd.value, pebble.Sync)
+				if cmd.response != nil {
+					cmd.response <- StoreResult{nil, err}
+				}
 				if senders, ok := obligations[string(cmd.key)]; ok {
 					for _, s := range senders {
 						value := make(Value, len(cmd.value))
@@ -116,6 +119,14 @@ func copyAndClose(val []byte, closer io.Closer) *Value {
 
 func (s Store) Write(key Key, value Value) {
 	s.channel <- command{writeCommand, key, value, nil}
+}
+
+// WriteSync writes a value and waits until it has been persisted.
+func (s Store) WriteSync(key Key, value Value) error {
+	responseCh := make(chan StoreResult, 1)
+	s.channel <- command{writeCommand, key, value, responseCh}
+
+	return (<-responseCh).Err
 }
 
 func (s Store) Read(key Key) (*Value, error) {

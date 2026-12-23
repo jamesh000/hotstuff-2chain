@@ -48,7 +48,9 @@ type rootMessage struct {
 	reply  chan RootResult
 }
 type closeMessage struct{ done chan struct{} }
+type tipMessage struct{ reply chan Tip }
 
+func (tipMessage) stateMessageMember()     {}
 func (executeMessage) stateMessageMember() {}
 func (commitMessage) stateMessageMember()  {}
 func (rootMessage) stateMessageMember()    {}
@@ -80,6 +82,22 @@ func (c Client) Root(digest crypto.Digest, round uint64) <-chan RootResult {
 	reply := make(chan RootResult, 1)
 	c.ch <- rootMessage{digest, round, reply}
 	return reply
+}
+
+// Tip is the last committed block. The zero digest with round 0 is the
+// genesis block.
+type Tip struct {
+	Digest crypto.Digest
+	Round  uint64
+	Root   crypto.Digest
+}
+
+// Tip returns the last committed block. Commits sent before the call that
+// have already been executed are included.
+func (c Client) Tip() Tip {
+	reply := make(chan Tip, 1)
+	c.ch <- tipMessage{reply}
+	return <-reply
 }
 
 // Close stops the state module and closes its database.
@@ -137,9 +155,8 @@ func Spawn(path string, store store.Store, executor execution.Executor) (*Client
 	}
 
 	if t.Version != 0 {
-		log.Printf("Loaded committed state at version %d (block %v, root %v). "+
-			"Consensus does not recover after a restart, so new blocks may not extend it\n",
-			t.Version, t.Digest, t.Root)
+		log.Printf("Loaded committed state at version %d (block %v, root %v)\n",
+			t.Version, t.Digest, crypto.Digest(t.Root))
 	}
 
 	ch := make(chan message, CHANNEL_CAPACITY)
@@ -175,6 +192,8 @@ func (s *State) run() {
 				s.processCommits()
 			case rootMessage:
 				s.handleRoot(m)
+			case tipMessage:
+				m.reply <- Tip{Digest: s.tip.Digest, Round: s.tip.Version, Root: crypto.Digest(s.tip.Root)}
 			case closeMessage:
 				if err := s.db.close(); err != nil {
 					log.Printf("Failed to close the state database: %v\n", err)

@@ -523,6 +523,75 @@ func (x *Timeout) GetSignature() []byte {
 	return nil
 }
 
+// Consensus state persisted to the store so a node can resume after a restart
+type ConsensusState struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Round          uint64                 `protobuf:"varint,1,opt,name=round,proto3" json:"round,omitempty"`
+	LastVotedRound uint64                 `protobuf:"varint,2,opt,name=lastVotedRound,proto3" json:"lastVotedRound,omitempty"`
+	HighQC         *QC                    `protobuf:"bytes,3,opt,name=highQC,proto3" json:"highQC,omitempty"`
+	LastTC         *TC                    `protobuf:"bytes,4,opt,name=lastTC,proto3,oneof" json:"lastTC,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ConsensusState) Reset() {
+	*x = ConsensusState{}
+	mi := &file_consensus_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsensusState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsensusState) ProtoMessage() {}
+
+func (x *ConsensusState) ProtoReflect() protoreflect.Message {
+	mi := &file_consensus_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsensusState.ProtoReflect.Descriptor instead.
+func (*ConsensusState) Descriptor() ([]byte, []int) {
+	return file_consensus_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ConsensusState) GetRound() uint64 {
+	if x != nil {
+		return x.Round
+	}
+	return 0
+}
+
+func (x *ConsensusState) GetLastVotedRound() uint64 {
+	if x != nil {
+		return x.LastVotedRound
+	}
+	return 0
+}
+
+func (x *ConsensusState) GetHighQC() *QC {
+	if x != nil {
+		return x.HighQC
+	}
+	return nil
+}
+
+func (x *ConsensusState) GetLastTC() *TC {
+	if x != nil {
+		return x.LastTC
+	}
+	return nil
+}
+
 type ConsensusMessage_TestMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Messagetext   string                 `protobuf:"bytes,1,opt,name=messagetext,proto3" json:"messagetext,omitempty"`
@@ -532,7 +601,7 @@ type ConsensusMessage_TestMessage struct {
 
 func (x *ConsensusMessage_TestMessage) Reset() {
 	*x = ConsensusMessage_TestMessage{}
-	mi := &file_consensus_proto_msgTypes[6]
+	mi := &file_consensus_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -544,7 +613,7 @@ func (x *ConsensusMessage_TestMessage) String() string {
 func (*ConsensusMessage_TestMessage) ProtoMessage() {}
 
 func (x *ConsensusMessage_TestMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[6]
+	mi := &file_consensus_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -576,7 +645,7 @@ type ConsensusMessage_ProposeMessage struct {
 
 func (x *ConsensusMessage_ProposeMessage) Reset() {
 	*x = ConsensusMessage_ProposeMessage{}
-	mi := &file_consensus_proto_msgTypes[7]
+	mi := &file_consensus_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -588,7 +657,7 @@ func (x *ConsensusMessage_ProposeMessage) String() string {
 func (*ConsensusMessage_ProposeMessage) ProtoMessage() {}
 
 func (x *ConsensusMessage_ProposeMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[7]
+	mi := &file_consensus_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +689,7 @@ type ConsensusMessage_VoteMessage struct {
 
 func (x *ConsensusMessage_VoteMessage) Reset() {
 	*x = ConsensusMessage_VoteMessage{}
-	mi := &file_consensus_proto_msgTypes[8]
+	mi := &file_consensus_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +701,7 @@ func (x *ConsensusMessage_VoteMessage) String() string {
 func (*ConsensusMessage_VoteMessage) ProtoMessage() {}
 
 func (x *ConsensusMessage_VoteMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[8]
+	mi := &file_consensus_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -664,7 +733,7 @@ type ConsensusMessage_TimeoutMessage struct {
 
 func (x *ConsensusMessage_TimeoutMessage) Reset() {
 	*x = ConsensusMessage_TimeoutMessage{}
-	mi := &file_consensus_proto_msgTypes[9]
+	mi := &file_consensus_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +745,7 @@ func (x *ConsensusMessage_TimeoutMessage) String() string {
 func (*ConsensusMessage_TimeoutMessage) ProtoMessage() {}
 
 func (x *ConsensusMessage_TimeoutMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[9]
+	mi := &file_consensus_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -708,7 +777,7 @@ type ConsensusMessage_TCMessage struct {
 
 func (x *ConsensusMessage_TCMessage) Reset() {
 	*x = ConsensusMessage_TCMessage{}
-	mi := &file_consensus_proto_msgTypes[10]
+	mi := &file_consensus_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -720,7 +789,7 @@ func (x *ConsensusMessage_TCMessage) String() string {
 func (*ConsensusMessage_TCMessage) ProtoMessage() {}
 
 func (x *ConsensusMessage_TCMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[10]
+	mi := &file_consensus_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -753,7 +822,7 @@ type ConsensusMessage_SyncRequestMessage struct {
 
 func (x *ConsensusMessage_SyncRequestMessage) Reset() {
 	*x = ConsensusMessage_SyncRequestMessage{}
-	mi := &file_consensus_proto_msgTypes[11]
+	mi := &file_consensus_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -765,7 +834,7 @@ func (x *ConsensusMessage_SyncRequestMessage) String() string {
 func (*ConsensusMessage_SyncRequestMessage) ProtoMessage() {}
 
 func (x *ConsensusMessage_SyncRequestMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[11]
+	mi := &file_consensus_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -805,7 +874,7 @@ type TC_AuthorityTimeoutRound struct {
 
 func (x *TC_AuthorityTimeoutRound) Reset() {
 	*x = TC_AuthorityTimeoutRound{}
-	mi := &file_consensus_proto_msgTypes[12]
+	mi := &file_consensus_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -817,7 +886,7 @@ func (x *TC_AuthorityTimeoutRound) String() string {
 func (*TC_AuthorityTimeoutRound) ProtoMessage() {}
 
 func (x *TC_AuthorityTimeoutRound) ProtoReflect() protoreflect.Message {
-	mi := &file_consensus_proto_msgTypes[12]
+	mi := &file_consensus_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -905,7 +974,13 @@ const file_consensus_proto_rawDesc = "" +
 	"\x06highQC\x18\x01 \x01(\v2\r.consensus.QCR\x06highQC\x12\x14\n" +
 	"\x05round\x18\x02 \x01(\x04R\x05round\x12\x16\n" +
 	"\x06author\x18\x03 \x01(\fR\x06author\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\fR\tsignatureB\x0fZ\r./consensuspbb\x06proto3"
+	"\tsignature\x18\x04 \x01(\fR\tsignature\"\xac\x01\n" +
+	"\x0eConsensusState\x12\x14\n" +
+	"\x05round\x18\x01 \x01(\x04R\x05round\x12&\n" +
+	"\x0elastVotedRound\x18\x02 \x01(\x04R\x0elastVotedRound\x12%\n" +
+	"\x06highQC\x18\x03 \x01(\v2\r.consensus.QCR\x06highQC\x12*\n" +
+	"\x06lastTC\x18\x04 \x01(\v2\r.consensus.TCH\x00R\x06lastTC\x88\x01\x01B\t\n" +
+	"\a_lastTCB\x0fZ\r./consensuspbb\x06proto3"
 
 var (
 	file_consensus_proto_rawDescOnce sync.Once
@@ -919,7 +994,7 @@ func file_consensus_proto_rawDescGZIP() []byte {
 	return file_consensus_proto_rawDescData
 }
 
-var file_consensus_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_consensus_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_consensus_proto_goTypes = []any{
 	(*ConsensusMessage)(nil),                    // 0: consensus.ConsensusMessage
 	(*Block)(nil),                               // 1: consensus.Block
@@ -927,34 +1002,37 @@ var file_consensus_proto_goTypes = []any{
 	(*Vote)(nil),                                // 3: consensus.Vote
 	(*TC)(nil),                                  // 4: consensus.TC
 	(*Timeout)(nil),                             // 5: consensus.Timeout
-	(*ConsensusMessage_TestMessage)(nil),        // 6: consensus.ConsensusMessage.TestMessage
-	(*ConsensusMessage_ProposeMessage)(nil),     // 7: consensus.ConsensusMessage.ProposeMessage
-	(*ConsensusMessage_VoteMessage)(nil),        // 8: consensus.ConsensusMessage.VoteMessage
-	(*ConsensusMessage_TimeoutMessage)(nil),     // 9: consensus.ConsensusMessage.TimeoutMessage
-	(*ConsensusMessage_TCMessage)(nil),          // 10: consensus.ConsensusMessage.TCMessage
-	(*ConsensusMessage_SyncRequestMessage)(nil), // 11: consensus.ConsensusMessage.SyncRequestMessage
-	(*TC_AuthorityTimeoutRound)(nil),            // 12: consensus.TC.AuthorityTimeoutRound
+	(*ConsensusState)(nil),                      // 6: consensus.ConsensusState
+	(*ConsensusMessage_TestMessage)(nil),        // 7: consensus.ConsensusMessage.TestMessage
+	(*ConsensusMessage_ProposeMessage)(nil),     // 8: consensus.ConsensusMessage.ProposeMessage
+	(*ConsensusMessage_VoteMessage)(nil),        // 9: consensus.ConsensusMessage.VoteMessage
+	(*ConsensusMessage_TimeoutMessage)(nil),     // 10: consensus.ConsensusMessage.TimeoutMessage
+	(*ConsensusMessage_TCMessage)(nil),          // 11: consensus.ConsensusMessage.TCMessage
+	(*ConsensusMessage_SyncRequestMessage)(nil), // 12: consensus.ConsensusMessage.SyncRequestMessage
+	(*TC_AuthorityTimeoutRound)(nil),            // 13: consensus.TC.AuthorityTimeoutRound
 }
 var file_consensus_proto_depIdxs = []int32{
-	6,  // 0: consensus.ConsensusMessage.testfield:type_name -> consensus.ConsensusMessage.TestMessage
-	7,  // 1: consensus.ConsensusMessage.proposal:type_name -> consensus.ConsensusMessage.ProposeMessage
-	8,  // 2: consensus.ConsensusMessage.vMessage:type_name -> consensus.ConsensusMessage.VoteMessage
-	9,  // 3: consensus.ConsensusMessage.tMessage:type_name -> consensus.ConsensusMessage.TimeoutMessage
-	10, // 4: consensus.ConsensusMessage.tcMessage:type_name -> consensus.ConsensusMessage.TCMessage
-	11, // 5: consensus.ConsensusMessage.srMessage:type_name -> consensus.ConsensusMessage.SyncRequestMessage
+	7,  // 0: consensus.ConsensusMessage.testfield:type_name -> consensus.ConsensusMessage.TestMessage
+	8,  // 1: consensus.ConsensusMessage.proposal:type_name -> consensus.ConsensusMessage.ProposeMessage
+	9,  // 2: consensus.ConsensusMessage.vMessage:type_name -> consensus.ConsensusMessage.VoteMessage
+	10, // 3: consensus.ConsensusMessage.tMessage:type_name -> consensus.ConsensusMessage.TimeoutMessage
+	11, // 4: consensus.ConsensusMessage.tcMessage:type_name -> consensus.ConsensusMessage.TCMessage
+	12, // 5: consensus.ConsensusMessage.srMessage:type_name -> consensus.ConsensusMessage.SyncRequestMessage
 	2,  // 6: consensus.Block.quorumCert:type_name -> consensus.QC
 	4,  // 7: consensus.Block.timeoutCert:type_name -> consensus.TC
-	12, // 8: consensus.TC.atrs:type_name -> consensus.TC.AuthorityTimeoutRound
+	13, // 8: consensus.TC.atrs:type_name -> consensus.TC.AuthorityTimeoutRound
 	2,  // 9: consensus.Timeout.highQC:type_name -> consensus.QC
-	1,  // 10: consensus.ConsensusMessage.ProposeMessage.proposedBlock:type_name -> consensus.Block
-	3,  // 11: consensus.ConsensusMessage.VoteMessage.v:type_name -> consensus.Vote
-	5,  // 12: consensus.ConsensusMessage.TimeoutMessage.t:type_name -> consensus.Timeout
-	4,  // 13: consensus.ConsensusMessage.TCMessage.timeoutCert:type_name -> consensus.TC
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	2,  // 10: consensus.ConsensusState.highQC:type_name -> consensus.QC
+	4,  // 11: consensus.ConsensusState.lastTC:type_name -> consensus.TC
+	1,  // 12: consensus.ConsensusMessage.ProposeMessage.proposedBlock:type_name -> consensus.Block
+	3,  // 13: consensus.ConsensusMessage.VoteMessage.v:type_name -> consensus.Vote
+	5,  // 14: consensus.ConsensusMessage.TimeoutMessage.t:type_name -> consensus.Timeout
+	4,  // 15: consensus.ConsensusMessage.TCMessage.timeoutCert:type_name -> consensus.TC
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_consensus_proto_init() }
@@ -971,13 +1049,14 @@ func file_consensus_proto_init() {
 		(*ConsensusMessage_SrMessage)(nil),
 	}
 	file_consensus_proto_msgTypes[1].OneofWrappers = []any{}
+	file_consensus_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_consensus_proto_rawDesc), len(file_consensus_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -80,3 +80,11 @@ message Timeout {
         bytes author = 3;
         bytes signature = 4;
 }
+
+// Consensus state persisted to the store so a node can resume after a restart
+message ConsensusState {
+        uint64 round = 1;
+        uint64 lastVotedRound = 2;
+        QC highQC = 3;
+        optional TC lastTC = 4;
+}

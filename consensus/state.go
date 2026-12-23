@@ -41,6 +41,11 @@ func (d StateDriver) Commit(digest crypto.Digest) {
 	d.client.Commit(digest)
 }
 
+// Tip returns the last block committed by the state module.
+func (d StateDriver) Tip() state.Tip {
+	return d.client.Tip()
+}
+
 // RequestRoot asks for the root hash at the end of the given block. The
 // result is delivered on rxResult asynchronously so the core loop never
 // blocks.

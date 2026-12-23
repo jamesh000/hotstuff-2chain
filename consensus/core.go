@@ -33,9 +33,14 @@ type Core struct {
 	timer              *Timer
 	aggregator         aggregator
 	network            network.SimpleSender
+	// the TC that moved us to the current round, if any
+	lastTC *TC
 	// votes waiting on the state root of the block they extend, keyed by the
 	// parent block digest
 	pendingVotes map[crypto.Digest][]pendingVote
+	// uncommitted blocks sent to the state module for execution since the
+	// node started, with their rounds
+	executed map[crypto.Digest]Round
 }
 
 type pendingVote struct {
@@ -81,6 +86,7 @@ func SpawnCore(
 		aggregator:         NewAggregator(committee),
 		network:            *network.NewSimpleSender(host, protocol.ID(CONSENSUS_PROTOCOL)),
 		pendingVotes:       make(map[crypto.Digest][]pendingVote),
+		executed:           make(map[crypto.Digest]Round),
 	}
 
 	go newCore.run()
@@ -94,6 +100,135 @@ func (c *Core) storeBlock(block *Block) error {
 	}
 
 	c.store.Write(key[:], value)
+
+	return nil
+}
+
+func (c *Core) readBlock(digest crypto.Digest) (*Block, error) {
+	if digest == (crypto.Digest{}) {
+		genesis := GenesisBlock()
+		return &genesis, nil
+	}
+
+	data, err := c.store.Read(digest[:])
+	if err != nil {
+		return nil, err
+	}
+
+	return new(Block).Deserialize(*data)
+}
+
+// persist saves the consensus state to the store. With sync it waits until
+// the state is on disk; this must be done before sending anything that
+// depends on it (votes and timeouts).
+func (c *Core) persist(sync bool) error {
+	data, err := persistentState{
+		round:          c.round,
+		lastVotedRound: c.lastVotedRound,
+		highQC:         c.highQC,
+		lastTC:         c.lastTC,
+	}.serialize()
+	if err != nil {
+		return err
+	}
+
+	if sync {
+		return c.store.WriteSync(consensusStateKey, data)
+	}
+	c.store.Write(consensusStateKey, data)
+	return nil
+}
+
+// restore resumes consensus from the store after a restart: it reloads the
+// persisted consensus state, re-executes the uncommitted blocks the state
+// module lost, and finishes any commit that was interrupted.
+func (c *Core) restore() error {
+	// The committed tip of the state module is the last block whose commit
+	// fully completed. Blocks after it are committed again if needed.
+	tip := c.stateDriver.Tip()
+	c.lastCommittedRound = tip.Round
+
+	saved, err := loadPersistentState(c.store)
+	if err != nil {
+		return fmt.Errorf("failed to load the consensus state: %w", err)
+	}
+	if saved == nil {
+		if tip.Round != 0 {
+			log.Printf("Found committed state at round %v but no consensus state\n", tip.Round)
+		}
+		return nil
+	}
+
+	c.lastVotedRound = saved.lastVotedRound
+	c.highQC = saved.highQC
+	c.lastTC = saved.lastTC
+	c.round = max(saved.round, c.highQC.Round+1)
+	if c.lastTC != nil {
+		c.round = max(c.round, c.lastTC.Round+1)
+	}
+
+	log.Printf("Resuming consensus in round %v (last voted round %v, high QC round %v, last committed round %v)\n",
+		c.round, c.lastVotedRound, c.highQC.Round, c.lastCommittedRound)
+
+	if c.highQC.IsGenesisQC() {
+		return nil
+	}
+
+	// Re-execute the chain certified by the high QC, so the state roots of
+	// blocks extending it (including our own proposals) are available.
+	b1, err := c.readBlock(c.highQC.Hash)
+	if err != nil {
+		log.Printf("Block %v certified by the high QC is not in the store: %v\n", c.highQC.Hash, err)
+		return nil
+	}
+	if err := c.execute(b1); err != nil {
+		return err
+	}
+
+	// Commit the head of the 2-chain, if any, in case the node stopped before
+	// the commit reached the state.
+	b0, err := c.readBlock(b1.Parent())
+	if err != nil {
+		return fmt.Errorf("parent of %v is not in the store: %w", b1.Digest(), err)
+	}
+	if b0.Round+1 == b1.Round && b0.Round > c.lastCommittedRound {
+		c.mempoolDriver.cleanup(b0.Round)
+		if err := c.commit(*b0); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// execute sends a block to the state module for speculative execution. The
+// state module only keeps uncommitted blocks in memory, so after a restart it
+// has none of them: any ancestors of the block that have not been executed
+// since the node started are executed first, oldest first.
+func (c *Core) execute(block *Block) error {
+	chain := []*Block{block}
+	for b := block; ; {
+		// Blocks at or below the last committed round are committed (and
+		// executed already) or on forks that can never be committed.
+		if b.Qc.IsGenesisQC() || b.Qc.Round <= c.lastCommittedRound {
+			break
+		}
+		if _, ok := c.executed[b.Parent()]; ok {
+			break
+		}
+
+		parent, err := c.readBlock(b.Parent())
+		if err != nil {
+			return fmt.Errorf("ancestor %v of %v is not in the store: %w", b.Parent(), block.Digest(), err)
+		}
+		chain = append(chain, parent)
+		b = parent
+	}
+
+	for i := len(chain) - 1; i >= 0; i-- {
+		c.stateDriver.Execute(chain[i])
+		c.executed[chain[i].Digest()] = chain[i].Round
+	}
 
 	return nil
 }
@@ -117,6 +252,10 @@ func (c *Core) make_vote(block *Block) *vote {
 	}
 
 	c.increaseLastVotedRound(block.Round)
+	if err := c.persist(true); err != nil {
+		log.Printf("Failed to persist the consensus state, not voting: %v\n", err)
+		return nil
+	}
 	vote := NewVote(*block, c.name, c.signatureService)
 	return &vote
 }
@@ -141,6 +280,12 @@ func (c *Core) commit(block Block) error {
 	}
 
 	c.lastCommittedRound = block.Round
+
+	for digest, round := range c.executed {
+		if round < c.lastCommittedRound {
+			delete(c.executed, digest)
+		}
+	}
 
 	for b := range toCommit.Iter() {
 		// debug
@@ -168,9 +313,13 @@ func (c *Core) localTimeoutRound() error {
 
 	c.increaseLastVotedRound(c.round)
 
-	timeout := NewTimeout(c.highQC, c.round, c.name, c.signatureService)
-
 	c.timer.Reset()
+
+	if err := c.persist(true); err != nil {
+		return fmt.Errorf("failed to persist the consensus state, not timing out: %w", err)
+	}
+
+	timeout := NewTimeout(c.highQC, c.round, c.name, c.signatureService)
 
 	_, addresses := c.committee.BroadcastAddresses(c.name)
 	message, err := (timeoutMessage{timeout}).SerializeConsensusMessage()
@@ -178,6 +327,16 @@ func (c *Core) localTimeoutRound() error {
 		return err
 	}
 	c.network.Broadcast(addresses, message)
+
+	// If we entered this round through a TC, resend it so nodes that missed
+	// it (e.g. because they were restarting) can catch up.
+	if tc := c.currentTC(); tc != nil {
+		message, err := (tcMessage{*tc}).SerializeConsensusMessage()
+		if err != nil {
+			return err
+		}
+		c.network.Broadcast(addresses, message)
+	}
 
 	return c.handleTimeout(&timeout)
 }
@@ -225,7 +384,7 @@ func (c *Core) handleTimeout(timeout *timeout) error {
 	}
 
 	if tc != nil {
-		c.advanceRound(tc.Round)
+		c.advanceRoundTC(tc)
 
 		_, addresses := c.committee.BroadcastAddresses(c.name)
 		message, err := (tcMessage{*tc}).SerializeConsensusMessage()
@@ -255,6 +414,33 @@ func (c *Core) advanceRound(round Round) {
 	c.aggregator.cleanup(c.round)
 }
 
+// persistAsync saves the consensus state without waiting for it to reach the
+// disk. Anything sent afterwards that depends on it calls persist(true).
+func (c *Core) persistAsync() {
+	if err := c.persist(false); err != nil {
+		log.Printf("Failed to persist the consensus state: %v\n", err)
+	}
+}
+
+// advanceRoundTC moves to the round after a TC, remembering the TC.
+func (c *Core) advanceRoundTC(tc *TC) {
+	if tc.Round < c.round {
+		return
+	}
+
+	c.lastTC = tc
+	c.advanceRound(tc.Round)
+	c.persistAsync()
+}
+
+// currentTC returns the TC that moved us to the current round, if any.
+func (c *Core) currentTC() *TC {
+	if c.lastTC != nil && c.lastTC.Round+1 == c.round {
+		return c.lastTC
+	}
+	return nil
+}
+
 func (c *Core) generateProposal(tc *TC) {
 	c.txProposer <- proposerMakeMessage{
 		round: c.round,
@@ -273,8 +459,14 @@ func (c *Core) cleanupProposer(b0 *Block, b1 *Block, block *Block) {
 }
 
 func (c *Core) processQC(qc *QC) {
+	round, highQCRound := c.round, c.highQC.Round
+
 	c.advanceRound(qc.Round)
 	c.updateHighQc(qc)
+
+	if c.round != round || c.highQC.Round != highQCRound {
+		c.persistAsync()
+	}
 }
 
 func (c *Core) processBlock(block *Block) error {
@@ -301,9 +493,11 @@ func (c *Core) processBlock(block *Block) error {
 		log.Printf("Storing of block failed: %v\n", err)
 	}
 
-	// Execute the block speculatively so its state root is ready for the
-	// next block.
-	c.stateDriver.Execute(block)
+	// Execute the block speculatively (along with any ancestors not executed
+	// since a restart) so its state root is ready for the next block.
+	if err := c.execute(block); err != nil {
+		return err
+	}
 
 	c.cleanupProposer(b0, b1, block)
 
@@ -388,7 +582,7 @@ func (c *Core) handleProposal(block *Block) error {
 	c.processQC(&block.Qc)
 
 	if block.Tc != nil {
-		c.advanceRound(block.Tc.Round)
+		c.advanceRoundTC(block.Tc)
 	}
 
 	return c.processBlock(block)
@@ -402,7 +596,7 @@ func (c *Core) handleTC(tc TC) error {
 	if tc.Round < c.round {
 		return nil
 	}
-	c.advanceRound(tc.Round)
+	c.advanceRoundTC(&tc)
 
 	if c.name == c.leaderElector.getLeader(c.round) {
 		c.generateProposal(&tc)
@@ -412,10 +606,20 @@ func (c *Core) handleTC(tc TC) error {
 }
 
 func (c *Core) run() {
+	if err := c.restore(); err != nil {
+		log.Fatalf("Failed to restore consensus: %v\n", err)
+	}
+
 	c.timer.Reset()
-	if c.name == c.leaderElector.getLeader(c.round) {
-		log.Println("I'm first, making block")
-		c.generateProposal(nil)
+
+	// Propose if we lead the current round, unless we already voted in it:
+	// then we may have proposed before a restart, and must not equivocate.
+	if c.name == c.leaderElector.getLeader(c.round) && c.lastVotedRound < c.round {
+		tc := c.currentTC()
+		if tc != nil || c.highQC.Round+1 == c.round {
+			log.Printf("Leading round %v, making block\n", c.round)
+			c.generateProposal(tc)
+		}
 	}
 
 	for {
