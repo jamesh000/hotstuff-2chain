@@ -123,12 +123,29 @@ func NewRoutedHost(ctx context.Context, addr string, priv crypto.PrivKey, bsPeer
 		return dht, err
 	}
 
-	// Create node
-	h, err := libp2p.New(
+	// Create node. A host with no bootstrap peers is a bootstrapper itself, so
+	// it runs a circuit relay to make NAT'd peers reachable. Every other host
+	// uses those bootstrappers as static relays and advertises a relay address
+	// so it can be dialed even when it has no public address of its own.
+	opts := []libp2p.Option{
 		libp2p.ListenAddrs(nodeAddr),
 		libp2p.Identity(priv),
 		libp2p.Routing(newDHT),
-	)
+	}
+	if len(bootstrapPeers) == 0 {
+		opts = append(opts,
+			libp2p.EnableRelayService(),
+			libp2p.EnableNATService(),
+			libp2p.ForceReachabilityPublic(),
+		)
+	} else {
+		opts = append(opts,
+			libp2p.EnableAutoRelayWithStaticRelays(bootstrapPeers),
+			libp2p.ForceReachabilityPrivate(),
+		)
+	}
+
+	h, err := libp2p.New(opts...)
 	if err != nil {
 		return nil, err
 	}
