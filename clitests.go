@@ -126,6 +126,7 @@ func bootstrapper(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	host.LogConnections("bootstrapper")
 
 	host.PrintAddrs()
 

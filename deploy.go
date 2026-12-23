@@ -205,6 +205,7 @@ func massRun(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return fmt.Errorf("starting bootstrapper: %w", err)
 	}
+	bootstrapHost.LogConnections("bootstrapper")
 
 	fmt.Println("Bootstrapper running:")
 	bootstrapHost.PrintAddrs()

@@ -12,6 +12,7 @@ import (
 	kaddht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
+	p2pnet "github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/core/routing"
@@ -74,6 +75,22 @@ func (rh RoutedHost) Addrs() []string {
 	}
 
 	return addrs
+}
+
+// LogConnections logs every connection opened or closed by this host,
+// prefixed with the given label. Useful for confirming that nodes are
+// reaching a bootstrapper.
+func (rh RoutedHost) LogConnections(label string) {
+	rh.node.Network().Notify(&p2pnet.NotifyBundle{
+		ConnectedF: func(n p2pnet.Network, c p2pnet.Conn) {
+			log.Printf("[%s] connected: peer=%s addr=%s dir=%s (peers=%d)",
+				label, c.RemotePeer(), c.RemoteMultiaddr(), c.Stat().Direction, len(n.Peers()))
+		},
+		DisconnectedF: func(n p2pnet.Network, c p2pnet.Conn) {
+			log.Printf("[%s] disconnected: peer=%s addr=%s (peers=%d)",
+				label, c.RemotePeer(), c.RemoteMultiaddr(), len(n.Peers()))
+		},
+	})
 }
 
 func (rh RoutedHost) PrintAddrs() {
