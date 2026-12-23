@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"sync"
+	"time"
 
 	libp2p "github.com/libp2p/go-libp2p"
 	kaddht "github.com/libp2p/go-libp2p-kad-dht"
@@ -118,7 +120,86 @@ func NewRoutedHost(ctx context.Context, addr string, priv crypto.PrivKey, bsPeer
 		return nil, err
 	}
 
+	// Announce ourselves to the bootstrappers before returning so that other
+	// nodes can route to us as soon as we're up, rather than waiting on the
+	// DHT's asynchronous background bootstrapping.
+	announceToBootstrappers(ctx, h, dht, bootstrapPeers)
+
 	return &RoutedHost{h, dht}, nil
+}
+
+// bootstrapAnnounceTimeout bounds how long NewRoutedHost waits while making
+// itself known to the bootstrappers.
+const bootstrapAnnounceTimeout = 10 * time.Second
+
+// announceToBootstrappers synchronously connects to the bootstrap peers and
+// waits until they are in our routing table. Connecting triggers identify on
+// both ends, which is what causes a bootstrapper to add us to its routing
+// table (we run in server mode, so we advertise the DHT protocol). A routing
+// table refresh is then run, which queries the bootstrappers and populates
+// our own table with the rest of the network.
+//
+// Failures are logged rather than returned: the DHT keeps retrying the
+// bootstrappers in the background, so a node started before its bootstrapper
+// will still join once it becomes reachable.
+func announceToBootstrappers(ctx context.Context, h host.Host, dht *kaddht.IpfsDHT, bootstrapPeers []peer.AddrInfo) {
+	if len(bootstrapPeers) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, bootstrapAnnounceTimeout)
+	defer cancel()
+
+	var (
+		wg        sync.WaitGroup
+		connected = make([]bool, len(bootstrapPeers))
+	)
+	for i, pinfo := range bootstrapPeers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := h.Connect(ctx, pinfo); err != nil {
+				log.Printf("failed to connect to bootstrap peer %s: %v", pinfo.ID, err)
+				return
+			}
+			connected[i] = true
+		}()
+	}
+	wg.Wait()
+
+	// Wait for identify to complete with each connected bootstrapper, which
+	// is signalled by it appearing in our routing table.
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for i, pinfo := range bootstrapPeers {
+		if !connected[i] {
+			continue
+		}
+		for dht.RoutingTable().Find(pinfo.ID) == "" {
+			select {
+			case <-ctx.Done():
+				log.Printf("timed out waiting for bootstrap peer %s to enter routing table", pinfo.ID)
+				return
+			case <-ticker.C:
+			}
+		}
+	}
+
+	if dht.RoutingTable().Size() == 0 {
+		log.Printf("could not reach any bootstrap peers; relying on background DHT bootstrapping")
+		return
+	}
+
+	// Query the bootstrappers to fill our routing table with the rest of the
+	// network.
+	select {
+	case err := <-dht.RefreshRoutingTable():
+		if err != nil {
+			log.Printf("routing table refresh after bootstrap failed: %v", err)
+		}
+	case <-ctx.Done():
+		log.Printf("timed out refreshing routing table after bootstrap")
+	}
 }
 
 func (host RoutedHost) dhtConnect(ctx context.Context, pid peer.ID, proto protocol.ID) (msgio.ReadWriteCloser, error) {
