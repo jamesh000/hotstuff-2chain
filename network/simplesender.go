@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 
+	p2pnet "github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-msgio"
@@ -105,7 +106,10 @@ func (c *connection) run(host RoutedHost, proto protocol.ID, ctx context.Context
 		return
 	}
 
-	stream, err := host.node.NewStream(ctx, c.pid, proto)
+	// Allow streams over relayed (limited) connections so NAT'd peers can be
+	// reached; otherwise NewStream waits for a direct connection and times out.
+	streamCtx := p2pnet.WithAllowLimitedConn(ctx, "relayed connection")
+	stream, err := host.node.NewStream(streamCtx, c.pid, proto)
 	if err != nil {
 		c.errCh <- fmt.Errorf("Failed to open stream to peer %v with protocol %v", c.pid, proto)
 		return
