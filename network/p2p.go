@@ -171,12 +171,7 @@ func (host RoutedHost) dhtConnect(ctx context.Context, pid peer.ID, proto protoc
 		return nil, err
 	}
 
-	// Peers behind NAT are reached over a relay, which yields a "limited"
-	// connection. Allow streams over such connections; otherwise libp2p
-	// waits for a direct (hole-punched) connection that never arrives and
-	// the stream open times out.
-	streamCtx := p2pnet.WithAllowLimitedConn(ctx, "relayed connection")
-	stream, err := host.node.NewStream(streamCtx, pid, proto)
+	stream, err := host.node.NewStream(ctx, pid, proto)
 	if err != nil {
 		return nil, err
 	}
