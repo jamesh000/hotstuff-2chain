@@ -122,6 +122,10 @@ func main() {
 						Usage: "TCP port the bootstrapper will listen on",
 						Value: network.DefaultBootstrapPort,
 					},
+					&cli.StringFlag{
+						Name:  "bootstrap-addr",
+						Usage: "full multiaddr of the bootstrapper, written to the committee file as-is (e.g. /ip4/1.2.3.4/tcp/4001/p2p/<id>); overrides --bootstrap-host/--bootstrap-port. If it has no /p2p/<id> component, the generated bootstrapper key's ID is appended",
+					},
 				},
 				Action: createFullCommittee,
 			},

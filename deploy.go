@@ -20,6 +20,7 @@ import (
 
 	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	multiaddr "github.com/multiformats/go-multiaddr"
 )
 
 // Layout of a committee directory produced by createFullCommittee and
@@ -48,9 +49,30 @@ func createFullCommittee(ctx context.Context, cmd *cli.Command) error {
 	count := cmd.Int("count")
 	bootstrapHost := cmd.String("bootstrap-host")
 	bootstrapPort := cmd.Int("bootstrap-port")
+	bootstrapAddrFlag := strings.TrimSpace(cmd.String("bootstrap-addr"))
 
 	if count <= 0 {
 		return fmt.Errorf("count must be positive, got %d", count)
+	}
+
+	if bootstrapAddrFlag != "" && (cmd.IsSet("bootstrap-host") || cmd.IsSet("bootstrap-port")) {
+		return fmt.Errorf("--bootstrap-addr cannot be combined with --bootstrap-host or --bootstrap-port")
+	}
+
+	// A full bootstrap address that already names its peer ID refers to an
+	// existing bootstrapper, so we don't need (or want) to generate a key
+	var givenBootstrapID peer.ID
+	if bootstrapAddrFlag != "" {
+		ma, err := multiaddr.NewMultiaddr(bootstrapAddrFlag)
+		if err != nil {
+			return fmt.Errorf("invalid --bootstrap-addr %q: %w", bootstrapAddrFlag, err)
+		}
+		if idStr, err := ma.ValueForProtocol(multiaddr.P_P2P); err == nil {
+			givenBootstrapID, err = peer.Decode(idStr)
+			if err != nil {
+				return fmt.Errorf("invalid peer ID in --bootstrap-addr %q: %w", bootstrapAddrFlag, err)
+			}
+		}
 	}
 
 	secretsDir := filepath.Join(dir, secretsDirName)
@@ -59,16 +81,42 @@ func createFullCommittee(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	bootstrapKeyFile := filepath.Join(dir, bootstrapKeyName)
-	bootstrapPriv, err := network.LoadOrCreatePeerKey(bootstrapKeyFile)
-	if err != nil {
-		return fmt.Errorf("creating bootstrapper key: %w", err)
+	var bootstrapAddr string
+
+	if givenBootstrapID != "" {
+		bootstrapAddr = bootstrapAddrFlag
+
+		// Warn if a leftover key in this directory doesn't match, since
+		// massrun --bootstrapper would run a bootstrapper nodes can't reach
+		if _, err := os.Stat(bootstrapKeyFile); err == nil {
+			if priv, err := network.LoadOrCreatePeerKey(bootstrapKeyFile); err == nil {
+				if id, err := peer.IDFromPrivateKey(priv); err == nil && id != givenBootstrapID {
+					fmt.Fprintf(os.Stderr, "warning: %s belongs to peer %s, not the bootstrapper %s given in --bootstrap-addr\n",
+						bootstrapKeyFile, id, givenBootstrapID)
+				}
+			}
+		}
+	} else {
+		bootstrapPriv, err := network.LoadOrCreatePeerKey(bootstrapKeyFile)
+		if err != nil {
+			return fmt.Errorf("creating bootstrapper key: %w", err)
+		}
+
+		bootstrapID, err := peer.IDFromPrivateKey(bootstrapPriv)
+		if err != nil {
+			return err
+		}
+
+		if bootstrapAddrFlag != "" {
+			bootstrapAddr = fmt.Sprintf("%s/p2p/%s", strings.TrimSuffix(bootstrapAddrFlag, "/"), bootstrapID)
+		} else {
+			bootstrapAddr = fmt.Sprintf("/ip4/%s/tcp/%d/p2p/%s", bootstrapHost, bootstrapPort, bootstrapID)
+		}
 	}
 
-	bootstrapID, err := peer.IDFromPrivateKey(bootstrapPriv)
-	if err != nil {
-		return err
+	if _, err := peer.AddrInfoFromString(bootstrapAddr); err != nil {
+		return fmt.Errorf("invalid bootstrap address %q: %w", bootstrapAddr, err)
 	}
-	bootstrapAddr := fmt.Sprintf("/ip4/%s/tcp/%d/p2p/%s", bootstrapHost, bootstrapPort, bootstrapID)
 
 	authorityInfos := make([]consensus.AuthorityInfo, 0, count)
 	memAuthorityInfos := make([]mempool.AuthorityInfo, 0, count)
@@ -129,7 +177,11 @@ func createFullCommittee(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	fmt.Printf("Created a %d-node committee in %q\n", count, dir)
-	fmt.Printf("  bootstrapper key: %s\n", bootstrapKeyFile)
+	if givenBootstrapID != "" {
+		fmt.Printf("  bootstrapper key: (none; using existing bootstrapper %s)\n", givenBootstrapID)
+	} else {
+		fmt.Printf("  bootstrapper key: %s\n", bootstrapKeyFile)
+	}
 	fmt.Printf("  bootstrap address: %s\n", bootstrapAddr)
 	fmt.Printf("  committee file: %s\n", committeeFile)
 	fmt.Printf("  root issuer key: %s (user %v)\n", rootIssuerKeyFile, rootIssuer.ID)
