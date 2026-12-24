@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
@@ -165,13 +167,17 @@ func runNode(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-// massRun starts the bootstrapper and every node of a committee produced by
-// createFullCommittee, all on this machine. It's meant for locally testing a
-// committee before distributing its files to run in production.
+// massRun starts nodes of a committee produced by createFullCommittee, all on
+// this machine. By default it runs every node and expects the bootstrapper to
+// be running elsewhere (e.g. via the bootstrapper command); pass
+// --bootstrapper to also run the bootstrapper in this process, and --nodes to
+// run only a subset of the nodes. It's meant for locally testing a committee
+// before distributing its files to run in production, or for running several
+// of a committee's nodes on one machine.
 func massRun(ctx context.Context, cmd *cli.Command) error {
 	dir := cmd.Args().Get(0)
 	if dir == "" {
-		return fmt.Errorf("usage: massrun <committee-dir>")
+		return fmt.Errorf("usage: massrun [--bootstrapper] [--nodes <selection>] <committee-dir>")
 	}
 
 	committeeFile := filepath.Join(dir, committeeFileName)
@@ -179,14 +185,72 @@ func massRun(ctx context.Context, cmd *cli.Command) error {
 	secretsDir := filepath.Join(dir, secretsDirName)
 	storesDir := filepath.Join(dir, storesDirName)
 
-	if err := os.MkdirAll(storesDir, 0o755); err != nil {
-		return err
+	var parameterFile *string
+	if p := cmd.String("params"); p != "" {
+		parameterFile = &p
 	}
 
 	committee, err := node.ReadJSON[node.Committee](committeeFile)
 	if err != nil {
 		return err
 	}
+
+	available, err := findSecretFiles(secretsDir)
+	if err != nil {
+		return err
+	}
+
+	selected, err := selectNodes(cmd.String("nodes"), available)
+	if err != nil {
+		return err
+	}
+
+	if len(selected) == 0 && !cmd.Bool("bootstrapper") {
+		return fmt.Errorf("nothing to run: no nodes selected and --bootstrapper not set")
+	}
+
+	if cmd.Bool("bootstrapper") {
+		if err := startBootstrapper(ctx, committee, committeeFile, bootstrapKeyFile); err != nil {
+			return err
+		}
+	} else if len(committee.BootstrapPeers) > 0 {
+		fmt.Printf("Not running the bootstrapper; nodes will connect to %v\n", committee.BootstrapPeers)
+	}
+
+	if len(selected) > 0 {
+		if err := os.MkdirAll(storesDir, 0o755); err != nil {
+			return err
+		}
+	}
+
+	for _, idx := range selected {
+		secretFile := available[idx]
+		storePath := filepath.Join(storesDir, fmt.Sprintf("store_%d", idx))
+
+		n, err := node.NewNode(committeeFile, secretFile, storePath, parameterFile)
+		if err != nil {
+			return fmt.Errorf("starting node %d (%q): %w", idx, secretFile, err)
+		}
+
+		fmt.Printf("Node %d: %v\n", idx, n)
+		go n.ProcessBlocks()
+	}
+
+	switch {
+	case len(selected) == 0:
+		fmt.Println("No nodes selected; running the bootstrapper only. Press Ctrl+C to stop.")
+	case cmd.Bool("bootstrapper"):
+		fmt.Printf("%d node(s) %v running alongside the bootstrapper. Press Ctrl+C to stop.\n", len(selected), selected)
+	default:
+		fmt.Printf("%d node(s) %v running. Press Ctrl+C to stop.\n", len(selected), selected)
+	}
+
+	select {}
+}
+
+// startBootstrapper runs the committee's bootstrapper in this process,
+// listening on the port given in the committee's first bootstrap address.
+func startBootstrapper(ctx context.Context, committee *node.Committee, committeeFile, bootstrapKeyFile string) error {
 	if len(committee.BootstrapPeers) == 0 {
 		return fmt.Errorf("committee file %q has no bootstrap peers", committeeFile)
 	}
@@ -210,28 +274,94 @@ func massRun(ctx context.Context, cmd *cli.Command) error {
 	fmt.Println("Bootstrapper running:")
 	bootstrapHost.PrintAddrs()
 
-	secretFiles, err := filepath.Glob(filepath.Join(secretsDir, "secret_*.sc"))
+	return nil
+}
+
+// findSecretFiles returns the committee's secret files keyed by node index,
+// as parsed from their secret_N.sc file names.
+func findSecretFiles(secretsDir string) (map[int]string, error) {
+	matches, err := filepath.Glob(filepath.Join(secretsDir, "secret_*.sc"))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(secretFiles) == 0 {
-		return fmt.Errorf("no secret files found in %q", secretsDir)
+
+	files := make(map[int]string, len(matches))
+	for _, m := range matches {
+		numStr := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(m), "secret_"), ".sc")
+		idx, err := strconv.Atoi(numStr)
+		if err != nil || idx < 0 {
+			continue
+		}
+		files[idx] = m
 	}
-	sort.Strings(secretFiles)
 
-	for i, secretFile := range secretFiles {
-		storePath := filepath.Join(storesDir, fmt.Sprintf("store_%d", i))
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no secret files found in %q", secretsDir)
+	}
 
-		n, err := node.NewNode(committeeFile, secretFile, storePath, nil)
-		if err != nil {
-			return fmt.Errorf("starting node %q: %w", secretFile, err)
+	return files, nil
+}
+
+// selectNodes parses a node selection such as "0-3,5,7-8" into a sorted,
+// de-duplicated list of node indices, checking each has a secret file. An
+// empty selection selects every available node; "none" selects no nodes
+// (useful to run only the bootstrapper).
+func selectNodes(selection string, available map[int]string) ([]int, error) {
+	selection = strings.TrimSpace(selection)
+
+	if selection == "" || strings.EqualFold(selection, "all") {
+		all := make([]int, 0, len(available))
+		for idx := range available {
+			all = append(all, idx)
+		}
+		sort.Ints(all)
+		return all, nil
+	}
+
+	if strings.EqualFold(selection, "none") {
+		return nil, nil
+	}
+
+	seen := make(map[int]bool)
+	for part := range strings.SplitSeq(selection, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
 		}
 
-		fmt.Println(n)
-		go n.ProcessBlocks()
+		lo, hi, isRange := strings.Cut(part, "-")
+		start, err := strconv.Atoi(strings.TrimSpace(lo))
+		if err != nil {
+			return nil, fmt.Errorf("invalid node selection %q: %q is not a node index or range", selection, part)
+		}
+		end := start
+		if isRange {
+			end, err = strconv.Atoi(strings.TrimSpace(hi))
+			if err != nil {
+				return nil, fmt.Errorf("invalid node selection %q: %q is not a node index or range", selection, part)
+			}
+		}
+		if start < 0 || end < start {
+			return nil, fmt.Errorf("invalid node selection %q: bad range %q", selection, part)
+		}
+
+		for idx := start; idx <= end; idx++ {
+			if _, ok := available[idx]; !ok {
+				return nil, fmt.Errorf("node %d selected but has no secret file", idx)
+			}
+			seen[idx] = true
+		}
 	}
 
-	fmt.Printf("All %d nodes running alongside the bootstrapper. Press Ctrl+C to stop.\n", len(secretFiles))
+	if len(seen) == 0 {
+		return nil, fmt.Errorf("invalid node selection %q: no nodes selected", selection)
+	}
 
-	select {}
+	nodes := make([]int, 0, len(seen))
+	for idx := range seen {
+		nodes = append(nodes, idx)
+	}
+	sort.Ints(nodes)
+
+	return nodes, nil
 }

@@ -139,9 +139,26 @@ func main() {
 			},
 			{
 				Name:      "massrun",
-				Usage:     "Run the bootstrapper and every node of a committee created by createfullcommittee, all on this machine",
+				Usage:     "Run nodes of a committee created by createfullcommittee, all on this machine (every node by default, optionally with the bootstrapper)",
 				ArgsUsage: "<committee-dir>",
-				Action:    massRun,
+				Flags: []cli.Flag{
+					&cli.BoolFlag{
+						Name:    "bootstrapper",
+						Aliases: []string{"b"},
+						Usage:   "also run the committee's bootstrapper in this process",
+					},
+					&cli.StringFlag{
+						Name:    "nodes",
+						Aliases: []string{"n"},
+						Usage:   "nodes to run, as comma-separated indices and ranges (e.g. \"0-3,5,7\"); \"all\" runs every node, \"none\" runs no nodes (bootstrapper only)",
+						Value:   "all",
+					},
+					&cli.StringFlag{
+						Name:  "params",
+						Usage: "optional parameter file (defaults to built-in defaults)",
+					},
+				},
+				Action: massRun,
 			},
 		},
 	}
