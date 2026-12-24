@@ -129,24 +129,20 @@ func NewRoutedHost(ctx context.Context, addr string, priv crypto.PrivKey, bsPeer
 		libp2p.ListenAddrs(nodeAddr),
 		libp2p.Identity(priv),
 		libp2p.Routing(newDHT),
-		libp2p.EnableHolePunching(),
 	}
-
-	/*
-		if len(bootstrapPeers) == 0 {
-			opts = append(opts,
-				libp2p.EnableRelayService(),
-				libp2p.EnableNATService(),
-				libp2p.ForceReachabilityPublic(),
-			)
-		} else {
-			opts = append(opts,
-				libp2p.EnableAutoRelayWithStaticRelays(bootstrapPeers),
-				libp2p.EnableHolePunching(),
-				libp2p.ForceReachabilityPrivate(),
-			)
-		}
-	*/
+	if len(bootstrapPeers) == 0 {
+		opts = append(opts,
+			libp2p.EnableRelayService(),
+			libp2p.EnableNATService(),
+			libp2p.ForceReachabilityPublic(),
+		)
+	} else {
+		opts = append(opts,
+			libp2p.EnableAutoRelayWithStaticRelays(bootstrapPeers),
+			libp2p.EnableHolePunching(),
+			libp2p.ForceReachabilityPrivate(),
+		)
+	}
 
 	h, err := libp2p.New(opts...)
 	if err != nil {
