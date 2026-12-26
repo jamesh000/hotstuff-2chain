@@ -24,6 +24,7 @@ type Core struct {
 	rxMessage          <-chan consensusMessage
 	rxLoopback         <-chan Block
 	rxState            <-chan stateRootResult
+	rxVerified         <-chan verifyResult
 	txProposer         chan<- proposerMessage
 	txCommit           chan<- Block
 	round              Round
@@ -41,6 +42,8 @@ type Core struct {
 	// uncommitted blocks sent to the state module for execution since the
 	// node started, with their rounds
 	executed map[crypto.Digest]Round
+	// blocks whose payload is being checked in the store
+	verifying map[crypto.Digest]struct{}
 }
 
 type pendingVote struct {
@@ -76,6 +79,7 @@ func SpawnCore(
 		rxMessage:          rxMessage,
 		rxLoopback:         rxLoopback,
 		rxState:            stateDriver.rxResult,
+		rxVerified:         mempoolDriver.verified,
 		txProposer:         txProposer,
 		txCommit:           txCommit,
 		round:              1,
@@ -87,6 +91,7 @@ func SpawnCore(
 		network:            *network.NewSimpleSender(host, protocol.ID(CONSENSUS_PROTOCOL)),
 		pendingVotes:       make(map[crypto.Digest][]pendingVote),
 		executed:           make(map[crypto.Digest]Round),
+		verifying:          make(map[crypto.Digest]struct{}),
 	}
 
 	go newCore.run()
@@ -470,13 +475,22 @@ func (c *Core) processQC(qc *QC) {
 }
 
 func (c *Core) processBlock(block *Block) error {
-	// Make sure we have the block's payload before executing it; if not, ask
-	// the mempool and wait for it.
-	if !c.mempoolDriver.verify(*block) {
-		log.Printf("Processing of %v suspended: missing payload\n", block.Digest())
+	// Make sure we have the block's payload before executing it; the check
+	// reads the store in the background, so a slow store can't block the
+	// core loop.
+	digest := block.Digest()
+	if c.verifying == nil {
+		c.verifying = make(map[crypto.Digest]struct{})
+	}
+	if _, ok := c.verifying[digest]; ok {
 		return nil
 	}
+	c.verifying[digest] = struct{}{}
+	c.mempoolDriver.verify(*block)
+	return nil
+}
 
+func (c *Core) processVerifiedBlock(block *Block) error {
 	// check that we have block ancestors
 	b0, b1, err := c.synchronizer.getAncestors(block)
 	if err != nil {
@@ -643,6 +657,13 @@ func (c *Core) run() {
 			result = c.processBlock(&block)
 		case res := <-c.rxState:
 			c.handleStateRoot(res)
+		case res := <-c.rxVerified:
+			delete(c.verifying, res.block.Digest())
+			if res.ready {
+				result = c.processVerifiedBlock(&res.block)
+			} else {
+				log.Printf("Processing of %v suspended: missing payload\n", res.block.Digest())
+			}
 		case <-c.timer.timer.C:
 			result = c.localTimeoutRound()
 		}

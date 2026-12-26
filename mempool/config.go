@@ -22,7 +22,10 @@ func DefaultParameters() Parameters {
 		SyncRetryDelay: 5_000,
 		SyncRetryNodes: 3,
 		BatchSize:      500_000,
-		MaxBatchDelay:  100,
+		// Long enough to gather several transactions per batch at high
+		// throughput; every batch is replicated and stored on every node,
+		// so tiny batches multiply synced writes across the committee.
+		MaxBatchDelay: 500,
 	}
 }
 

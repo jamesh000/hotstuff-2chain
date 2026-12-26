@@ -10,10 +10,20 @@ import (
 
 type pwCommandType = uint
 
+// verifyResult is the outcome of checking a block's payload in the store.
+type verifyResult struct {
+	block Block
+	// ready is false if batches had to be requested; the block will come
+	// back through the loopback channel once they arrive.
+	ready bool
+}
+
 type MempoolDriver struct {
 	store           store.Store
 	txMempool       chan<- mempool.ConsensusMessage
 	txPayloadWaiter chan<- PayloadWaiterMessage
+	verified        chan verifyResult
+	verifyQueue     chan Block
 }
 
 func NewMempoolDriver(store store.Store, txMempool chan<- mempool.ConsensusMessage, txLoopback chan<- Block) MempoolDriver {
@@ -21,31 +31,50 @@ func NewMempoolDriver(store store.Store, txMempool chan<- mempool.ConsensusMessa
 
 	SpawnPayloadWaiter(store, payloadWaiterCh, txLoopback)
 
-	return MempoolDriver{
+	driver := MempoolDriver{
 		store:           store,
 		txMempool:       txMempool,
 		txPayloadWaiter: payloadWaiterCh,
+		verified:        make(chan verifyResult, CHANNEL_CAPACITY),
+		verifyQueue:     make(chan Block, CHANNEL_CAPACITY),
 	}
+	go driver.verifyLoop()
+	return driver
 }
 
-func (driver MempoolDriver) verify(block Block) bool {
-	missing := make([]crypto.Digest, 0, len(block.Payload))
-	for _, x := range block.Payload {
-		if _, err := driver.store.Read(x[:]); err != nil {
-			missing = append(missing, x)
+// verify queues a block to have its payload checked in the background, so a
+// slow store never blocks the consensus loop (and with it the round timer).
+// Checks run one at a time, in arrival order; outcomes are delivered on
+// driver.verified. Missing batches are requested from the mempool and the
+// block is delivered again through the loopback channel once they arrive.
+func (driver MempoolDriver) verify(block Block) {
+	driver.verifyQueue <- block
+}
+
+func (driver MempoolDriver) verifyLoop() {
+	for block := range driver.verifyQueue {
+		missing := make([]crypto.Digest, 0, len(block.Payload))
+		for _, x := range block.Payload {
+			if _, err := driver.store.Read(x[:]); err != nil {
+				missing = append(missing, x)
+			}
 		}
+
+		if len(missing) == 0 {
+			driver.verified <- verifyResult{block: block, ready: true}
+			continue
+		}
+
+		// Tell the core first, so it stops treating the block as being
+		// verified before the payload waiter can deliver it again.
+		driver.verified <- verifyResult{block: block}
+
+		message := mempool.SynchronizeMessage{Missing: missing, Target: block.Author}
+		driver.txMempool <- message
+
+		deliver := block
+		driver.txPayloadWaiter <- PayloadWaiterMessage{msgType: waitCommand, missing: missing, block: &deliver}
 	}
-
-	if len(missing) == 0 {
-		return true
-	}
-
-	message := mempool.SynchronizeMessage{Missing: missing, Target: block.Author}
-	driver.txMempool <- message
-
-	driver.txPayloadWaiter <- PayloadWaiterMessage{msgType: waitCommand, missing: missing, block: &block}
-
-	return false
 }
 
 func (driver MempoolDriver) cleanup(round Round) {

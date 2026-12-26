@@ -9,6 +9,12 @@ import (
 
 const CHANNEL_CAPACITY = 100
 
+// maxWriteBatch bounds how many queued writes one commit syncs. Writing each
+// value with its own fsync makes the disk journal the bottleneck when many
+// batches are stored at once; writing consecutive queued values in one
+// pebble batch costs one fsync for all of them.
+const maxWriteBatch = 128
+
 type Key = []uint8
 type Value = []uint8
 
@@ -49,56 +55,127 @@ func NewStore(path string) (*Store, error) {
 
 	channel := make(chan command, CHANNEL_CAPACITY)
 
-	go func() {
-		for cmd := range channel {
-			switch cmd.t {
-			case writeCommand:
-				err := db.Set(cmd.key, cmd.value, pebble.Sync)
-				if cmd.response != nil {
-					cmd.response <- StoreResult{nil, err}
-				}
-				if senders, ok := obligations[string(cmd.key)]; ok {
-					for _, s := range senders {
-						value := make(Value, len(cmd.value))
-						copy(value, cmd.value)
-						s <- StoreResult{&value, nil}
-					}
-					delete(obligations, string(cmd.key))
-				}
+	applyWrites := func(writes []command) {
+		if len(writes) == 0 {
+			return
+		}
 
-			case readCommand:
-				val, closer, err := db.Get(cmd.key)
-				if err != nil {
-					if err == pebble.ErrNotFound {
-						err = ErrNotFound
-					}
-					cmd.response <- StoreResult{nil, err}
-					continue
-				}
+		batch := db.NewBatch()
+		for _, cmd := range writes {
+			batch.Set(cmd.key, cmd.value, nil)
+		}
+		err := batch.Commit(pebble.Sync)
+		batch.Close()
 
-				cmd.response <- StoreResult{copyAndClose(val, closer), nil}
-
-			case notifyReadCommand:
-				val, closer, err := db.Get(cmd.key)
-				if err == pebble.ErrNotFound {
-					if _, ok := obligations[string(cmd.key)]; !ok {
-						obligations[string(cmd.key)] = make([]chan StoreResult, 0, 10)
-					}
-					obligations[string(cmd.key)] = append(obligations[string(cmd.key)], cmd.response)
-					continue
-				}
-
-				if err != nil {
-					cmd.response <- StoreResult{nil, err}
-					continue
-				}
-
-				cmd.response <- StoreResult{copyAndClose(val, closer), nil}
-
-			case closeCommand:
-				db.Close()
-				return
+		for _, cmd := range writes {
+			if cmd.response != nil {
+				cmd.response <- StoreResult{nil, err}
 			}
+		}
+
+		// Deliver the last value written for each key in the batch, if
+		// something was waiting for it.
+		seen := make(map[string]bool, len(writes))
+		for i := len(writes) - 1; i >= 0; i-- {
+			cmd := writes[i]
+			key := string(cmd.key)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+
+			senders, ok := obligations[key]
+			if !ok {
+				continue
+			}
+			delete(obligations, key)
+			for _, s := range senders {
+				if err != nil {
+					s <- StoreResult{nil, err}
+					continue
+				}
+				value := make(Value, len(cmd.value))
+				copy(value, cmd.value)
+				s <- StoreResult{&value, nil}
+			}
+		}
+	}
+
+	go func() {
+		var pending *command
+		for {
+			var cmd command
+			if pending != nil {
+				cmd = *pending
+				pending = nil
+			} else {
+				next, ok := <-channel
+				if !ok {
+					db.Close()
+					return
+				}
+				cmd = next
+			}
+
+			if cmd.t != writeCommand {
+				switch cmd.t {
+				case readCommand:
+					val, closer, err := db.Get(cmd.key)
+					if err != nil {
+						if err == pebble.ErrNotFound {
+							err = ErrNotFound
+						}
+						cmd.response <- StoreResult{nil, err}
+						continue
+					}
+
+					cmd.response <- StoreResult{copyAndClose(val, closer), nil}
+
+				case notifyReadCommand:
+					val, closer, err := db.Get(cmd.key)
+					if err == pebble.ErrNotFound {
+						if _, ok := obligations[string(cmd.key)]; !ok {
+							obligations[string(cmd.key)] = make([]chan StoreResult, 0, 10)
+						}
+						obligations[string(cmd.key)] = append(obligations[string(cmd.key)], cmd.response)
+						continue
+					}
+
+					if err != nil {
+						cmd.response <- StoreResult{nil, err}
+						continue
+					}
+
+					cmd.response <- StoreResult{copyAndClose(val, closer), nil}
+
+				case closeCommand:
+					db.Close()
+					return
+				}
+				continue
+			}
+
+			writes := []command{cmd}
+		drain:
+			for len(writes) < maxWriteBatch {
+				select {
+				case next, ok := <-channel:
+					if !ok {
+						applyWrites(writes)
+						db.Close()
+						return
+					}
+					if next.t == writeCommand {
+						writes = append(writes, next)
+					} else {
+						pending = &next
+						break drain
+					}
+				default:
+					break drain
+				}
+			}
+			applyWrites(writes)
 		}
 	}()
 

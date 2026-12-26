@@ -81,9 +81,17 @@ func spawnProposer(
 	}.run()
 }
 
-func stakeWaiter(waitFor <-chan []byte, deliver Stake, deliverTo chan<- Stake) {
-	<-waitFor
-	deliverTo <- deliver
+// stakeWaiter reports deliver once waitFor replies, unless ctx is cancelled
+// first (e.g. once a quorum has already been reached).
+func stakeWaiter(ctx context.Context, waitFor <-chan []byte, deliver Stake, deliverTo chan<- Stake) {
+	select {
+	case <-waitFor:
+		select {
+		case deliverTo <- deliver:
+		case <-ctx.Done():
+		}
+	case <-ctx.Done():
+	}
 }
 
 func (p Proposer) makeBlock(round Round, qc QC, tc *TC, stateRoot crypto.Digest) {
@@ -118,17 +126,24 @@ func (p Proposer) makeBlock(round Round, qc QC, tc *TC, stateRoot crypto.Digest)
 
 	stakeCh := make(chan Stake)
 	for i, response := range responses {
-		go stakeWaiter(response, p.committee.Stake(names[i]), stakeCh)
+		go stakeWaiter(ctx, response, p.committee.Stake(names[i]), stakeCh)
 	}
 
 	totalStake := Stake(0)
 
 	// Allows progress when only one node in committee
-	go func() { stakeCh <- p.committee.Stake(p.name) }()
+	go func() {
+		select {
+		case stakeCh <- p.committee.Stake(p.name):
+		case <-ctx.Done():
+		}
+	}()
 
 	for stake := range stakeCh {
 		totalStake += stake
 		if totalStake >= p.committee.QuorumThreshold() {
+			// Stop the remaining waiters; cancelling the sends also
+			// releases messages still queued in the reliable sender
 			break
 		}
 	}
