@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/network"
@@ -90,6 +91,68 @@ func main() {
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					return client.Run(cmd.String("committee"), cmd.String("key"))
 				},
+			},
+			{
+				Name:      "massclient",
+				Usage:     "Create many client keys, register devices for them with the root issuer key, then have every client submit random permission transactions at a fixed rate",
+				ArgsUsage: "[committee-dir]",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:    "committee",
+						Aliases: []string{"c"},
+						Usage:   "committee file (default: <committee-dir>/" + committeeFileName + ")",
+					},
+					&cli.StringFlag{
+						Name:    "root-key",
+						Aliases: []string{"r"},
+						Usage:   "root issuer key file (default: <committee-dir>/" + rootIssuerKeyName + ")",
+					},
+					&cli.IntFlag{
+						Name:    "clients",
+						Aliases: []string{"n"},
+						Usage:   "number of client keys to create",
+						Value:   10,
+					},
+					&cli.IntFlag{
+						Name:    "devices",
+						Aliases: []string{"d"},
+						Usage:   "number of devices registered to each client",
+						Value:   1,
+					},
+					&cli.FloatFlag{
+						Name:  "rate",
+						Usage: "transactions per second submitted by each client",
+						Value: 1,
+					},
+					&cli.IntFlag{
+						Name:  "workers",
+						Usage: "goroutines generating transactions (0 = number of CPUs)",
+					},
+					&cli.DurationFlag{
+						Name:  "settle",
+						Usage: "time to wait after submitting device registrations before the clients start",
+						Value: 5 * time.Second,
+					},
+					&cli.DurationFlag{
+						Name:  "duration",
+						Usage: "how long to submit transactions for (0 = until interrupted)",
+					},
+					&cli.DurationFlag{
+						Name:  "stats",
+						Usage: "interval between throughput reports (0 = disabled)",
+						Value: 5 * time.Second,
+					},
+					&cli.DurationFlag{
+						Name:  "connect-timeout",
+						Usage: "how long to wait for every mempool node to become reachable (0 = forever)",
+						Value: time.Minute,
+					},
+					&cli.StringFlag{
+						Name:  "keys-dir",
+						Usage: "if set, write the client keys to this directory as client_N.key",
+					},
+				},
+				Action: massClient,
 			},
 			{
 				Name:   "testcrypto",

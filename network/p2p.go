@@ -156,6 +156,22 @@ func NewRoutedHost(ctx context.Context, addr string, priv crypto.PrivKey, bsPeer
 	return &RoutedHost{h, dht}, nil
 }
 
+// Connect locates pid (through the DHT if its addresses are unknown) and
+// connects to it.
+func (rh RoutedHost) Connect(ctx context.Context, pid peer.ID) error {
+	peerInfo := rh.node.Peerstore().PeerInfo(pid)
+
+	if len(peerInfo.Addrs) == 0 {
+		var err error
+		peerInfo, err = rh.dht.FindPeer(ctx, pid)
+		if err != nil {
+			return err
+		}
+	}
+
+	return rh.node.Connect(ctx, peerInfo)
+}
+
 func (host RoutedHost) dhtConnect(ctx context.Context, pid peer.ID, proto protocol.ID) (msgio.ReadWriteCloser, error) {
 	peerInfo := host.node.Peerstore().PeerInfo(pid)
 

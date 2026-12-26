@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
@@ -416,4 +418,39 @@ func selectNodes(selection string, available map[int]string) ([]int, error) {
 	sort.Ints(nodes)
 
 	return nodes, nil
+}
+
+// massClient runs client.RunMass against a committee, by default one
+// created by createFullCommittee.
+func massClient(ctx context.Context, cmd *cli.Command) error {
+	dir := cmd.Args().Get(0)
+
+	committeeFile := cmd.String("committee")
+	rootKeyFile := cmd.String("root-key")
+	if dir == "" && (committeeFile == "" || rootKeyFile == "") {
+		return fmt.Errorf("usage: massclient [flags] <committee-dir> (or give both --committee and --root-key)")
+	}
+	if committeeFile == "" {
+		committeeFile = filepath.Join(dir, committeeFileName)
+	}
+	if rootKeyFile == "" {
+		rootKeyFile = filepath.Join(dir, rootIssuerKeyName)
+	}
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return client.RunMass(ctx, client.MassConfig{
+		CommitteeFile:     committeeFile,
+		RootIssuerKeyFile: rootKeyFile,
+		Clients:           int(cmd.Int("clients")),
+		DevicesPerClient:  int(cmd.Int("devices")),
+		Rate:              cmd.Float("rate"),
+		Workers:           int(cmd.Int("workers")),
+		Settle:            cmd.Duration("settle"),
+		Duration:          cmd.Duration("duration"),
+		StatsInterval:     cmd.Duration("stats"),
+		KeysDir:           cmd.String("keys-dir"),
+		ConnectTimeout:    cmd.Duration("connect-timeout"),
+	})
 }
