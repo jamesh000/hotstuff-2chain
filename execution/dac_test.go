@@ -64,7 +64,7 @@ func (f *fixture) run(txs ...Transaction) WriteSet {
 	for _, tx := range txs {
 		raw = append(raw, tx.Serialize())
 	}
-	writes, err := f.exec.Execute(raw, f.state)
+	writes, _, err := f.exec.Execute(raw, f.state)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -333,16 +333,33 @@ func TestInvalidTransactionsAreSkipped(t *testing.T) {
 	forged := NewDeviceRegistration(f.root.key, device(1), alice.id)
 	forged.Device = device(2)
 
-	writes, err := f.exec.Execute([][]byte{
+	writes, results, err := f.exec.Execute([][]byte{
 		nil,
 		{0xFF},
 		forged.Serialize(),
+		NewDeviceRegistration(f.root.key, device(3), alice.id).Serialize(),
 		NewDeviceRegistration(f.root.key, device(3), alice.id).Serialize(),
 	}, f.state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.state.apply(writes)
+
+	wantApplied := []bool{false, false, false, true, false}
+	if len(results) != len(wantApplied) {
+		t.Fatalf("results = %d, want %d", len(results), len(wantApplied))
+	}
+	for i, want := range wantApplied {
+		if results[i].Applied() != want {
+			t.Errorf("tx %d: applied = %v (err %v), want %v", i, results[i].Applied(), results[i].Err, want)
+		}
+	}
+	if results[2].Err != ErrBadSignature {
+		t.Errorf("forged tx: err = %v, want %v", results[2].Err, ErrBadSignature)
+	}
+	if Skipped(results) != 4 {
+		t.Errorf("Skipped = %d, want 4", Skipped(results))
+	}
 
 	if len(writes) != 2 {
 		t.Fatalf("writes = %d, want 2", len(writes))
@@ -356,7 +373,7 @@ func TestCorruptStateAbortsBlock(t *testing.T) {
 	alice, bob := newUser(t), newUser(t)
 	f.state[PermissionKey(alice.id, device(1))] = []byte{0x01, 0x02}
 
-	_, err := f.exec.Execute([][]byte{
+	_, _, err := f.exec.Execute([][]byte{
 		NewPermissionGrant(alice.key, bob.id, device(1), PermAccess).Serialize(),
 	}, f.state)
 	if err == nil {

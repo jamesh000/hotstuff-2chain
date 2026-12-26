@@ -15,6 +15,7 @@ import (
 	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
+	"github.com/jamesh000/hotstuff-2chain/explorer"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
 	"github.com/jamesh000/hotstuff-2chain/network"
 	"github.com/jamesh000/hotstuff-2chain/node"
@@ -452,5 +453,27 @@ func massClient(ctx context.Context, cmd *cli.Command) error {
 		StatsInterval:     cmd.Duration("stats"),
 		KeysDir:           cmd.String("keys-dir"),
 		ConnectTimeout:    cmd.Duration("connect-timeout"),
+	})
+}
+
+// runExplorer starts the chain explorer against a committee, by default one
+// created by createFullCommittee.
+func runExplorer(ctx context.Context, cmd *cli.Command) error {
+	committeeFile := cmd.String("committee")
+	if committeeFile == "" {
+		dir := cmd.Args().Get(0)
+		if dir == "" {
+			return fmt.Errorf("usage: explorer [flags] <committee-dir> (or give --committee)")
+		}
+		committeeFile = filepath.Join(dir, committeeFileName)
+	}
+
+	return explorer.Run(ctx, explorer.Config{
+		CommitteeFile:  committeeFile,
+		Nodes:          int(cmd.Int("nodes")),
+		Timeout:        cmd.Duration("timeout"),
+		RequestTimeout: cmd.Duration("request-timeout"),
+		In:             os.Stdin,
+		Out:            os.Stdout,
 	})
 }

@@ -121,13 +121,14 @@ func DecodeValue(data []byte) (uint64, error) {
 // TestExecutor executes the testing transaction format above.
 type TestExecutor struct{}
 
-func (TestExecutor) Execute(txs [][]byte, state execution.StateReader) (execution.WriteSet, error) {
+func (TestExecutor) Execute(txs [][]byte, state execution.StateReader) (execution.WriteSet, []execution.TxResult, error) {
 	writes := make(execution.WriteSet)
+	results := make([]execution.TxResult, len(txs))
 
-	for _, raw := range txs {
+	for i, raw := range txs {
 		tx, err := DeserializeTransaction(raw)
 		if err != nil {
-			log.Printf("Skipping invalid transaction: %v\n", err)
+			results[i].Err = fmt.Errorf("invalid transaction: %w", err)
 			continue
 		}
 
@@ -142,7 +143,7 @@ func (TestExecutor) Execute(txs [][]byte, state execution.StateReader) (executio
 			if !ok {
 				current, err = state.Get(key)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 
@@ -160,5 +161,5 @@ func (TestExecutor) Execute(txs [][]byte, state execution.StateReader) (executio
 		}
 	}
 
-	return writes, nil
+	return writes, results, nil
 }

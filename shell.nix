@@ -5,6 +5,7 @@
 # Regenerate the protobuf code with:
 #   protoc --go_out=. consensus.proto
 #   protoc --go_out=. mempool.proto
+#   protoc --go_out=. archive.proto
 pkgs.mkShell {
   packages = with pkgs; [
     go

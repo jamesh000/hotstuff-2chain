@@ -2,7 +2,6 @@ package execution
 
 import (
 	"fmt"
-	"log"
 
 	jmt "github.com/jamesh000/SimpleJMT"
 )
@@ -141,33 +140,34 @@ func (v view) owner(device DeviceID) (*UserID, error) {
 	return &owner, nil
 }
 
-func (e DACExecutor) Execute(txs [][]byte, state StateReader) (WriteSet, error) {
+func (e DACExecutor) Execute(txs [][]byte, state StateReader) (WriteSet, []TxResult, error) {
 	v := view{writes: make(WriteSet), state: state}
+	results := make([]TxResult, len(txs))
 
-	for _, raw := range txs {
+	for i, raw := range txs {
 		tx, err := DeserializeTransaction(raw)
 		if err != nil {
-			log.Printf("Skipping invalid transaction: %v\n", err)
+			results[i].Err = fmt.Errorf("invalid transaction: %w", err)
 			continue
 		}
 
 		// Already checked when the batch arrived; checked again here so
 		// execution never depends on how data got into the store
 		if err := tx.VerifySignature(); err != nil {
-			log.Printf("Skipping %v: %v\n", tx, err)
+			results[i].Err = err
 			continue
 		}
 
 		if err := e.apply(v, tx); err != nil {
 			if _, ok := err.(txError); ok {
-				log.Printf("Skipping %v: %v\n", tx, err)
+				results[i].Err = err
 				continue
 			}
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
-	return v.writes, nil
+	return v.writes, results, nil
 }
 
 func (e DACExecutor) apply(v view, tx Transaction) error {

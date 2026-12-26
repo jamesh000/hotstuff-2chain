@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jamesh000/hotstuff-2chain/archive"
 	"github.com/jamesh000/hotstuff-2chain/client"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/execution"
+	"github.com/jamesh000/hotstuff-2chain/explorer"
 	"github.com/jamesh000/hotstuff-2chain/network"
 	"github.com/jamesh000/hotstuff-2chain/node"
 	"github.com/jamesh000/hotstuff-2chain/testutil"
@@ -162,6 +164,53 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 			// client dialed a peer before it was reachable).
 			broadcastAll()
 		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	// Blocks reach Commits only once archived, so every node's archive now
+	// holds the transactions. Download the chain from all of them and
+	// rebuild the state.
+	archiveClient := archive.NewClient(*clientHost)
+	archiveClient.RequestTimeout = 10 * time.Second
+	defer archiveClient.Close()
+
+	syncer := &explorer.Syncer{Client: archiveClient, Nodes: addresses, Sample: len(addresses), Timeout: 20 * time.Second}
+	chain := explorer.NewChain(committee.RootIssuer)
+	result, err := syncer.Sync(context.Background(), chain)
+	if err != nil {
+		t.Fatalf("downloading the chain from the archives failed: %v", err)
+	}
+	if len(result.Tips) != len(addresses) {
+		t.Errorf("%d of %d archives answered (warnings: %v)", len(result.Tips), len(addresses), result.Warnings)
+	}
+	if chain.RootMismatches != 0 {
+		t.Errorf("%d blocks' state roots do not match the replayed state", chain.RootMismatches)
+	}
+
+	applied := make(map[execution.Transaction]bool)
+	for _, b := range chain.Blocks {
+		for _, e := range b.Txs {
+			if e.Tx != nil && e.Result.Applied() {
+				applied[*e.Tx] = true
+			}
+		}
+	}
+	for _, tx := range want {
+		if !applied[tx] {
+			t.Errorf("the replayed chain never applied %v", tx)
+		}
+	}
+
+	index := chain.IndexAt(chain.Versions() - 1)
+	for i, user := range users {
+		var device execution.DeviceID
+		device[0] = byte(i + 1)
+		next := users[(i+1)%len(users)].ID
+		if index.Owners[device] != user.ID {
+			t.Errorf("device %v is not owned by user %d in the rebuilt state", device, i)
+		}
+		if got := index.UserPerms[next][device]; got != execution.FlagAccess {
+			t.Errorf("user %d has %v on device %v in the rebuilt state, want access", (i+1)%len(users), got, device)
 		}
 	}
 

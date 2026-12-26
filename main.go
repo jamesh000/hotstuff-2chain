@@ -155,6 +155,35 @@ func main() {
 				Action: massClient,
 			},
 			{
+				Name:      "explorer",
+				Usage:     "Download the committed chain from a few random nodes, rebuild its state, and browse blocks, transactions, and state",
+				ArgsUsage: "[committee-dir]",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:    "committee",
+						Aliases: []string{"c"},
+						Usage:   "committee file (default: <committee-dir>/" + committeeFileName + ")",
+					},
+					&cli.IntFlag{
+						Name:    "nodes",
+						Aliases: []string{"n"},
+						Usage:   "number of random nodes to ask for their tip",
+						Value:   3,
+					},
+					&cli.DurationFlag{
+						Name:  "timeout",
+						Usage: "how long to wait for nodes to answer",
+						Value: 30 * time.Second,
+					},
+					&cli.DurationFlag{
+						Name:  "request-timeout",
+						Usage: "timeout of each archive request",
+						Value: 30 * time.Second,
+					},
+				},
+				Action: runExplorer,
+			},
+			{
 				Name:   "testcrypto",
 				Usage:  "Test the cryptography module",
 				Action: testCrypto,

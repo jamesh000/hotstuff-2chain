@@ -1,0 +1,63 @@
+syntax = "proto3";
+package archive;
+
+option go_package = "./archivepb";
+
+// Requests to a node's archive, which stores the committed chain. Heights
+// count committed blocks: the first block after genesis has height 1.
+message ArchiveRequest {
+        // The height and digest of the last archived block
+        message Tip {}
+
+        // Blocks from height start onwards. The node may return fewer than
+        // max_count blocks (to bound the response size) but always returns
+        // at least one if start is at or below its tip.
+        message Blocks {
+                uint64 start = 1;
+                uint64 max_count = 2;
+        }
+
+        // Batches by digest. The node returns them in request order and may
+        // stop early to bound the response size; digests it doesn't have are
+        // listed as missing.
+        message Batches {
+                repeated bytes digests = 1;
+        }
+
+        oneof request {
+                Tip tip = 1;
+                Blocks blocks = 2;
+                Batches batches = 3;
+        }
+}
+
+message ArchiveResponse {
+        message Tip {
+                uint64 height = 1;
+                bytes digest = 2;
+        }
+
+        message Blocks {
+                // Height of the first block
+                uint64 start = 1;
+                // Serialized consensus blocks, at consecutive heights
+                repeated bytes blocks = 2;
+        }
+
+        message Batch {
+                bytes digest = 1;
+                bytes data = 2;
+        }
+
+        message Batches {
+                repeated Batch batches = 1;
+                repeated bytes missing = 2;
+        }
+
+        oneof response {
+                Tip tip = 1;
+                Blocks blocks = 2;
+                Batches batches = 3;
+                string error = 4;
+        }
+}

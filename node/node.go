@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/jamesh000/hotstuff-2chain/archive"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/execution"
@@ -19,11 +20,16 @@ import (
 const CHANNEL_CAPACITY = 1000
 
 type Node struct {
-	commit chan consensus.Block
-	store  store.Store
+	// commit receives blocks once consensus has committed them and the
+	// archive has stored them
+	commit  chan consensus.Block
+	store   store.Store
+	archive *archive.Archive
 }
 
 func NewNode(committeeFile string, keyFile string, storePath string, parameterFile *string) (*Node, error) {
+	// consensus -> archive -> commit
+	consensusCommit := make(chan consensus.Block, CHANNEL_CAPACITY)
 	commit := make(chan consensus.Block, CHANNEL_CAPACITY)
 	consensusToMempoolCh := make(chan mempool.ConsensusMessage, CHANNEL_CAPACITY)
 	mempoolToConsensusCh := make(chan crypto.Digest, CHANNEL_CAPACITY)
@@ -70,6 +76,13 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 		return nil, err
 	}
 
+	// Spawned before consensus so it catches up to the committed tip as it
+	// was before consensus commits anything new
+	arch, err := archive.Spawn(storePath+".archive", *store, stateClient.Tip().Digest, host, consensusCommit, commit)
+	if err != nil {
+		return nil, err
+	}
+
 	mempool.SpawnMempool(
 		name,
 		host,
@@ -91,17 +104,22 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 		*stateClient,
 		mempoolToConsensusCh,
 		consensusToMempoolCh,
-		commit,
+		consensusCommit,
 	)
 
 	log.Printf("Node %v successfully booted\n", name)
-	return &Node{commit, *store}, nil
+	return &Node{commit: commit, store: *store, archive: arch}, nil
 }
 
 // Commits returns the channel of blocks as they are committed. It is closed
 // when the node shuts down.
 func (n *Node) Commits() <-chan consensus.Block {
 	return n.commit
+}
+
+// Archive returns the node's archive of the committed chain.
+func (n *Node) Archive() *archive.Archive {
+	return n.archive
 }
 
 // BatchTransactions reads a committed batch from the store and deserializes

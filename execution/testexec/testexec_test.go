@@ -17,7 +17,7 @@ func TestSet(t *testing.T) {
 	a := crypto.PublicKey{}
 	a[0] = 1
 
-	writes, err := TestExecutor{}.Execute(
+	writes, _, err := TestExecutor{}.Execute(
 		[][]byte{NewSetTransaction(a, 42).Serialize()},
 		memState{},
 	)
@@ -43,7 +43,7 @@ func TestIncrement(t *testing.T) {
 	// absent account starts at 1
 	b := crypto.PublicKey{}
 	b[0] = 2
-	writes, err := TestExecutor{}.Execute(
+	writes, _, err := TestExecutor{}.Execute(
 		[][]byte{
 			NewIncrementTransaction(a).Serialize(),
 			NewIncrementTransaction(a).Serialize(),
@@ -68,7 +68,7 @@ func TestIncrementBadExistingValue(t *testing.T) {
 	a[0] = 1
 
 	// a corrupt stored value is treated as absent (increment sets it to 1)
-	writes, err := TestExecutor{}.Execute(
+	writes, _, err := TestExecutor{}.Execute(
 		[][]byte{NewIncrementTransaction(a).Serialize()},
 		memState{AccountKey(a): []byte{0x01}},
 	)
@@ -85,7 +85,7 @@ func TestInvalidTransactionsAreSkipped(t *testing.T) {
 	a := crypto.PublicKey{}
 	a[0] = 1
 
-	writes, err := TestExecutor{}.Execute(
+	writes, _, err := TestExecutor{}.Execute(
 		[][]byte{
 			nil,
 			[]byte{0xFF},

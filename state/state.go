@@ -357,18 +357,18 @@ func (s *State) execute(lb loadedBlock, parentVersion jmt.Version) (*speculative
 
 	parentView := overlayReader{s, lb.info.Parent}
 
-	writes, err := s.executor.Execute(lb.txs, stateReader{parentView, parentVersion})
+	writes, results, err := s.executor.Execute(lb.txs, stateReader{parentView, parentVersion})
 	if err != nil {
 		return nil, err
 	}
+	logSkipped(lb.info.Digest, results)
 
-	updates := make(map[jmt.Hash]jmt.Hash, len(writes))
+	updates, err := writes.Updates()
+	if err != nil {
+		return nil, err
+	}
 	values := make(map[jmt.Hash][]byte, len(writes))
 	for key, value := range writes {
-		if value == nil {
-			return nil, fmt.Errorf("executor deleted key %v, deletion is not supported", key)
-		}
-		updates[key] = jmt.NewHash(value)
 		values[key] = append([]byte{}, value...)
 	}
 
@@ -387,6 +387,24 @@ func (s *State) execute(lb loadedBlock, parentVersion jmt.Version) (*speculative
 		nodes:   writer.nodes,
 		values:  values,
 	}, nil
+}
+
+// logSkipped logs one line summarizing the transactions of a block that were
+// skipped, if any.
+func logSkipped(digest crypto.Digest, results []execution.TxResult) {
+	skipped := execution.Skipped(results)
+	if skipped == 0 {
+		return
+	}
+
+	var first error
+	for _, r := range results {
+		if !r.Applied() {
+			first = r.Err
+			break
+		}
+	}
+	log.Printf("State: block %v skipped %d of %d transactions (first: %v)\n", digest, skipped, len(results), first)
 }
 
 func (s *State) replyWaiters(digest crypto.Digest, result RootResult) {
