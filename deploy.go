@@ -440,6 +440,9 @@ func massClient(ctx context.Context, cmd *cli.Command) error {
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// After the first signal, restore the default handling so a second one
+	// exits immediately (e.g. during the final commit check)
+	context.AfterFunc(ctx, stop)
 
 	return client.RunMass(ctx, client.MassConfig{
 		CommitteeFile:     committeeFile,
@@ -453,6 +456,9 @@ func massClient(ctx context.Context, cmd *cli.Command) error {
 		StatsInterval:     cmd.Duration("stats"),
 		KeysDir:           cmd.String("keys-dir"),
 		ConnectTimeout:    cmd.Duration("connect-timeout"),
+		Check:             cmd.Bool("check"),
+		CheckNodes:        int(cmd.Int("check-nodes")),
+		CheckWait:         cmd.Duration("check-wait"),
 	})
 }
 

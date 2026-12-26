@@ -151,6 +151,20 @@ func main() {
 						Name:  "keys-dir",
 						Usage: "if set, write the client keys to this directory as client_N.key",
 					},
+					&cli.BoolFlag{
+						Name:  "check",
+						Usage: "check that the sent transactions commit, using the nodes' archives, on every stats report and once more at the end (also ends --settle early once the registrations commit)",
+					},
+					&cli.IntFlag{
+						Name:  "check-nodes",
+						Usage: "number of random nodes asked for their tip on each check",
+						Value: 3,
+					},
+					&cli.DurationFlag{
+						Name:  "check-wait",
+						Usage: "how long to wait after the last transaction before the final check",
+						Value: 15 * time.Second,
+					},
 				},
 				Action: massClient,
 			},

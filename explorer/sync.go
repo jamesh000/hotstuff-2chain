@@ -38,6 +38,20 @@ type SyncResult struct {
 	Warnings []string
 }
 
+// Target is a chain the Syncer extends. Chain is one; others can track only
+// what they need, and may start at any height rather than genesis.
+type Target interface {
+	// Height is the height of the last block.
+	Height() uint64
+	// TipDigest is the digest of the last block.
+	TipDigest() crypto.Digest
+	// DigestAt returns the digest of the block at height, if known.
+	DigestAt(height uint64) (crypto.Digest, bool)
+	// Append adds blocks that extend the tip, with every batch in their
+	// payloads.
+	Append(blocks []consensus.Block, batches map[crypto.Digest][]byte) error
+}
+
 type nodeTip struct {
 	pid peer.ID
 	tip archive.Tip
@@ -47,7 +61,7 @@ type nodeTip struct {
 // their batches) the chain is missing from the node with the highest tip,
 // checks every sampled node's tip is on the downloaded chain, and appends
 // the new blocks to chain.
-func (s *Syncer) Sync(ctx context.Context, chain *Chain) (*SyncResult, error) {
+func (s *Syncer) Sync(ctx context.Context, chain Target) (*SyncResult, error) {
 	result := &SyncResult{}
 
 	sample := s.sample()
@@ -102,8 +116,12 @@ func (s *Syncer) Sync(ctx context.Context, chain *Chain) (*SyncResult, error) {
 	for _, t := range tips {
 		d, ok := digestAt(t.tip.Height)
 		if !ok {
-			result.Warnings = append(result.Warnings,
-				fmt.Sprintf("node %v reports height %d, beyond the downloaded chain", t.pid, t.tip.Height))
+			// Below the start of a chain that doesn't begin at genesis
+			// there is nothing to compare against
+			if t.tip.Height > chain.Height() {
+				result.Warnings = append(result.Warnings,
+					fmt.Sprintf("node %v reports height %d, beyond the downloaded chain", t.pid, t.tip.Height))
+			}
 			continue
 		}
 		if d != t.tip.Digest {
@@ -121,6 +139,22 @@ func (s *Syncer) Sync(ctx context.Context, chain *Chain) (*SyncResult, error) {
 	result.NewBlocks = len(blocks)
 
 	return result, nil
+}
+
+// HighestTip asks a sample of nodes for their tips and returns the highest.
+func (s *Syncer) HighestTip(ctx context.Context) (archive.Tip, error) {
+	tips, _, err := s.queryTips(ctx, s.sample())
+	if err != nil {
+		return archive.Tip{}, err
+	}
+
+	highest := tips[0].tip
+	for _, t := range tips[1:] {
+		if t.tip.Height > highest.Height {
+			highest = t.tip
+		}
+	}
+	return highest, nil
 }
 
 func (s *Syncer) progress(format string, args ...any) {
@@ -205,7 +239,7 @@ func (s *Syncer) queryTips(ctx context.Context, nodes []peer.ID) ([]nodeTip, []p
 // download fetches the blocks after the chain's tip up to the node's tip,
 // checking they form a chain ending at the advertised tip, and their
 // batches.
-func (s *Syncer) download(ctx context.Context, chain *Chain, from nodeTip) ([]consensus.Block, map[crypto.Digest][]byte, error) {
+func (s *Syncer) download(ctx context.Context, chain Target, from nodeTip) ([]consensus.Block, map[crypto.Digest][]byte, error) {
 	start := chain.Height() + 1
 	total := from.tip.Height - chain.Height()
 	s.progress("Downloading %d block(s) from %v\n", total, from.pid)

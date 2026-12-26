@@ -52,6 +52,18 @@ type MassConfig struct {
 	// ConnectTimeout bounds how long to wait for every mempool node to be
 	// reachable before submitting anything.
 	ConnectTimeout time.Duration
+
+	// Check enables checking that the sent transactions commit, using the
+	// nodes' archives: on every stats report, and once more at the end.
+	// While waiting for the registrations to settle it also stops early once
+	// they have all committed.
+	Check bool
+	// CheckNodes is the number of random nodes asked for their tip on each
+	// check; the chain is downloaded from the highest.
+	CheckNodes int
+	// CheckWait is how long to wait after the last transaction before the
+	// final check.
+	CheckWait time.Duration
 }
 
 // massClient is one simulated user. Only its own worker touches it.
@@ -132,22 +144,46 @@ func RunMass(ctx context.Context, cfg MassConfig) error {
 		return err
 	}
 
-	if err := registerDevices(rootKey, clients, host, addresses); err != nil {
+	// The tracker starts at the current tip, so create it before sending
+	var tracker *commitTracker
+	if cfg.Check {
+		tracker, err = newCommitTracker(ctx, host, addresses, cfg.CheckNodes, cfg.ConnectTimeout)
+		if err != nil {
+			return err
+		}
+		defer tracker.Close()
+	}
+
+	if err := registerDevices(rootKey, clients, host, addresses, tracker); err != nil {
 		return err
 	}
 
 	if cfg.Settle > 0 {
-		log.Printf("Waiting %v for the registrations to commit\n", cfg.Settle)
-		select {
-		case <-time.After(cfg.Settle):
-		case <-ctx.Done():
+		log.Printf("Waiting up to %v for the registrations to commit\n", cfg.Settle)
+		if tracker != nil {
+			tracker.waitForRegistrations(ctx, cfg.Settle)
+		} else {
+			select {
+			case <-time.After(cfg.Settle):
+			case <-ctx.Done():
+			}
+		}
+		if ctx.Err() != nil {
 			return nil
 		}
 	}
 
+	// The final check runs after ctx (which may be bounded by Duration) is
+	// done, so it gets its own context; see finalContext
+	runCtx := ctx
+
 	if cfg.Rate == 0 {
 		log.Println("Rate is 0; not submitting any transactions")
-		flush()
+		if tracker != nil {
+			tracker.finalCheck(finalContext(runCtx), cfg.CheckWait)
+		} else {
+			flush()
+		}
 		return nil
 	}
 
@@ -176,7 +212,7 @@ func RunMass(ctx context.Context, cfg MassConfig) error {
 
 	statsDone := make(chan struct{})
 	if cfg.StatsInterval > 0 {
-		go reportStats(ctx, &stats, cfg.StatsInterval, statsDone)
+		go reportStats(ctx, &stats, tracker, cfg.StatsInterval, statsDone)
 	} else {
 		close(statsDone)
 	}
@@ -191,7 +227,7 @@ func RunMass(ctx context.Context, cfg MassConfig) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runWorker(ctx, owned, users, cfg.Rate, host, addresses, &stats)
+			runWorker(ctx, owned, users, cfg.Rate, host, addresses, &stats, tracker)
 		}()
 	}
 
@@ -203,8 +239,25 @@ func RunMass(ctx context.Context, cfg MassConfig) error {
 	log.Printf("Done: sent %d transactions in %v (%.1f tx/s), %d send failures, %d skipped for falling behind\n",
 		sent, elapsed.Round(time.Millisecond), float64(sent)/elapsed.Seconds(), stats.failed.Load(), stats.skipped.Load())
 
-	flush()
+	if tracker != nil {
+		tracker.finalCheck(finalContext(runCtx), cfg.CheckWait)
+	} else {
+		flush()
+	}
 	return nil
+}
+
+// finalContext returns the context for the final commit check. If ctx is
+// still live (the run ended because its duration passed), cancelling it
+// skips the check. If it is already cancelled (the run was interrupted), the
+// check runs anyway; interrupting again is up to the caller, e.g. by
+// restoring the default signal handling once ctx is done.
+func finalContext(ctx context.Context) context.Context {
+	if ctx.Err() == nil {
+		return ctx
+	}
+	log.Println("Running the final commit check; interrupt again to quit without it")
+	return context.WithoutCancel(ctx)
 }
 
 // flush gives the senders' connection goroutines a moment to write out
@@ -296,7 +349,8 @@ func connectAll(ctx context.Context, host *network.RoutedHost, addresses []peer.
 
 // registerDevices has the root issuer register every client's devices,
 // spreading the registrations over the mempool nodes.
-func registerDevices(rootKey UserKey, clients []*massClient, host *network.RoutedHost, addresses []peer.ID) error {
+func registerDevices(rootKey UserKey, clients []*massClient, host *network.RoutedHost, addresses []peer.ID,
+	tracker *commitTracker) error {
 	sender := network.NewSimpleSender(*host, "client")
 
 	total := 0
@@ -304,7 +358,7 @@ func registerDevices(rootKey UserKey, clients []*massClient, host *network.Route
 	for _, c := range clients {
 		for _, device := range c.devices {
 			tx := execution.NewDeviceRegistration(rootKey.Private, device, c.key.ID)
-			if err := sendWithFallback(sender, addresses, total%len(addresses), tx.Serialize()); err != nil {
+			if err := sendTracked(sender, addresses, total%len(addresses), tx.Serialize(), tracker, kindRegistration); err != nil {
 				failed++
 			}
 			total++
@@ -330,10 +384,27 @@ func sendWithFallback(sender *network.SimpleSender, addresses []peer.ID, preferr
 	return err
 }
 
+// sendTracked is sendWithFallback, recording the transaction with the
+// tracker if there is one.
+func sendTracked(sender *network.SimpleSender, addresses []peer.ID, preferred int, data []byte,
+	tracker *commitTracker, kind txKind) error {
+
+	if tracker == nil {
+		return sendWithFallback(sender, addresses, preferred, data)
+	}
+
+	d := tracker.record(kind, data)
+	err := sendWithFallback(sender, addresses, preferred, data)
+	if err != nil {
+		tracker.unrecord(d)
+	}
+	return err
+}
+
 // runWorker paces its clients so each submits rate transactions per
 // second, round robin.
 func runWorker(ctx context.Context, clients []*massClient, users []execution.UserID, rate float64,
-	host *network.RoutedHost, addresses []peer.ID, stats *massStats) {
+	host *network.RoutedHost, addresses []peer.ID, stats *massStats, tracker *commitTracker) {
 
 	sender := network.NewSimpleSender(*host, "client")
 	rng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
@@ -377,7 +448,7 @@ func runWorker(ctx context.Context, clients []*massClient, users []execution.Use
 			scheduled++
 
 			tx := c.randomTransaction(rng, users)
-			if err := sendWithFallback(sender, addresses, c.node, tx.Serialize()); err != nil {
+			if err := sendTracked(sender, addresses, c.node, tx.Serialize(), tracker, kindTransaction); err != nil {
 				stats.failed.Add(1)
 				continue
 			}
@@ -422,7 +493,12 @@ func (c *massClient) randomTransaction(rng *rand.Rand, users []execution.UserID)
 	return execution.NewPermissionGrant(c.key.Private, user, device, perm)
 }
 
-func reportStats(ctx context.Context, stats *massStats, interval time.Duration, done chan<- struct{}) {
+// reportStats logs throughput every interval and, with a tracker, how many
+// of the sent transactions have committed. A check that takes longer than
+// the interval delays the next report.
+func reportStats(ctx context.Context, stats *massStats, tracker *commitTracker, interval time.Duration,
+	done chan<- struct{}) {
+
 	defer close(done)
 
 	ticker := time.NewTicker(interval)
@@ -436,8 +512,12 @@ func reportStats(ctx context.Context, stats *massStats, interval time.Duration, 
 			return
 		case now := <-ticker.C:
 			sent := stats.sent.Load()
-			log.Printf("sent %d (%.1f tx/s), %d send failures, %d skipped\n",
+			line := fmt.Sprintf("sent %d (%.1f tx/s), %d send failures, %d skipped",
 				sent, float64(sent-lastSent)/now.Sub(last).Seconds(), stats.failed.Load(), stats.skipped.Load())
+			if tracker != nil {
+				line += "; " + tracker.check(ctx)
+			}
+			log.Println(line)
 			last, lastSent = now, sent
 		}
 	}
