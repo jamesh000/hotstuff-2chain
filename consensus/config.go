@@ -15,7 +15,7 @@ type Parameters struct {
 
 func DefaultParameters() Parameters {
 	return Parameters{
-		TimeoutDelay:   10000,
+		TimeoutDelay:   2000,
 		SyncRetryDelay: 10000,
 	}
 }
