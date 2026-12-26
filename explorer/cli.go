@@ -432,7 +432,7 @@ func (c *cli) txs(args []string) {
 
 	start, end, pages := page(len(b.Txs), n, rowsPerPage)
 	w := c.table()
-	fmt.Fprintln(w, "#\tTYPE\tDETAILS\tRESULT")
+	fmt.Fprintln(w, "#\tTYPE\tNONCE\tDETAILS\tRESULT")
 	for i := start; i < end; i++ {
 		e := b.Txs[i]
 		kind, details := c.describe(e)
@@ -440,7 +440,11 @@ func (c *cli) txs(args []string) {
 		if !e.Result.Applied() {
 			result = "skipped: " + e.Result.Err.Error()
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", i+1, kind, details, result)
+		nonce := "-"
+		if e.Tx != nil {
+			nonce = fmt.Sprint(e.Tx.Nonce)
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", i+1, kind, nonce, details, result)
 	}
 	w.Flush()
 	c.footer(min(n, pages), pages, "txs")

@@ -10,6 +10,7 @@ import (
 	"github.com/jamesh000/hotstuff-2chain/archive"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
+	"github.com/jamesh000/hotstuff-2chain/execution"
 	"github.com/jamesh000/hotstuff-2chain/explorer"
 	"github.com/jamesh000/hotstuff-2chain/mempool"
 	"github.com/jamesh000/hotstuff-2chain/network"
@@ -26,16 +27,30 @@ const (
 	numKinds
 )
 
+// txID identifies a transaction: each issuer uses a nonce only once, and
+// the executor runs only the first transaction with a given ID.
+type txID struct {
+	issuer execution.UserID
+	nonce  uint64
+}
+
+func idOf(tx execution.Transaction) txID {
+	return txID{tx.Issuer, tx.Nonce}
+}
+
 type pendingTx struct {
 	kind txKind
-	// sent holds the send time of every copy not yet seen in the chain,
-	// oldest first. Transactions carry no nonce, so a client that grants,
-	// revokes and grants the same permission again sends identical bytes.
-	sent []time.Time
+	sent time.Time
+	// digest identifies the exact transaction sent with this ID
+	digest crypto.Digest
 }
 
 // commitTracker records the transactions massclient sends and finds them in
-// the committed chain, downloaded from the nodes' archives.
+// the committed chain, downloaded from the nodes' archives, by issuer and
+// nonce. Since the executor only runs the first transaction with a given
+// issuer and nonce, a sent transaction is committed once that is found:
+// later copies (resent, or in a batch committed twice) are rejected and
+// ignored here too.
 //
 // It implements explorer.Target, but stores only the digests of the blocks
 // it has seen (to link and cross-check new ones) and starts at the tip when
@@ -45,15 +60,17 @@ type commitTracker struct {
 	client *archive.Client
 
 	mu        sync.Mutex
-	pending   map[crypto.Digest]*pendingTx
+	pending   map[txID]pendingTx
 	sent      [numKinds]uint64
 	committed [numKinds]uint64
+	// conflicts counts sent transactions whose nonce was used by a different
+	// transaction first, so they can never commit. Only another user of the
+	// same key can cause that.
+	conflicts [numKinds]uint64
 
 	// Only touched by Sync, which callers run one at a time
-	base       archive.Tip
-	digests    []crypto.Digest
-	seenBatch  map[crypto.Digest]bool
-	syncFailed bool
+	base    archive.Tip
+	digests []crypto.Digest
 }
 
 // commitStatus is a snapshot of the tracker.
@@ -61,6 +78,7 @@ type commitStatus struct {
 	height    uint64
 	sent      [numKinds]uint64
 	committed [numKinds]uint64
+	conflicts [numKinds]uint64
 	// oldest is the send time of the oldest transaction not yet committed,
 	// zero if there are none
 	oldest time.Time
@@ -84,10 +102,9 @@ func newCommitTracker(ctx context.Context, host *network.RoutedHost, nodes []pee
 	client.RequestTimeout = 30 * time.Second
 
 	t := &commitTracker{
-		syncer:    &explorer.Syncer{Client: client, Nodes: nodes, Sample: sample},
-		client:    client,
-		pending:   make(map[crypto.Digest]*pendingTx),
-		seenBatch: make(map[crypto.Digest]bool),
+		syncer:  &explorer.Syncer{Client: client, Nodes: nodes, Sample: sample},
+		client:  client,
+		pending: make(map[txID]pendingTx),
 	}
 
 	t.syncer.Timeout = timeout
@@ -112,36 +129,31 @@ func (t *commitTracker) Close() {
 
 // record notes that a transaction is about to be sent. Record before
 // sending, so a commit can never be seen before its transaction is
-// recorded, and call unrecord if the send fails.
-func (t *commitTracker) record(kind txKind, data []byte) crypto.Digest {
-	d := crypto.NewDigest(data)
+// recorded, and call unrecord if the send fails. Every transaction must
+// have a nonce its issuer hasn't used.
+func (t *commitTracker) record(kind txKind, tx execution.Transaction) {
+	p := pendingTx{kind: kind, sent: time.Now(), digest: crypto.NewDigest(tx.Serialize())}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	p := t.pending[d]
-	if p == nil {
-		p = &pendingTx{kind: kind}
-		t.pending[d] = p
+	id := idOf(tx)
+	if _, ok := t.pending[id]; ok {
+		panic(fmt.Sprintf("nonce %d of %v sent twice", tx.Nonce, tx.Issuer))
 	}
-	p.sent = append(p.sent, time.Now())
+	t.pending[id] = p
 	t.sent[kind]++
-	return d
 }
 
-// unrecord undoes the latest record of d.
-func (t *commitTracker) unrecord(d crypto.Digest) {
+// unrecord undoes the record of tx.
+func (t *commitTracker) unrecord(tx execution.Transaction) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	p := t.pending[d]
-	if p == nil {
-		return
-	}
-	p.sent = p.sent[:len(p.sent)-1]
-	t.sent[p.kind]--
-	if len(p.sent) == 0 {
-		delete(t.pending, d)
+	id := idOf(tx)
+	if p, ok := t.pending[id]; ok {
+		delete(t.pending, id)
+		t.sent[p.kind]--
 	}
 }
 
@@ -161,10 +173,10 @@ func (t *commitTracker) status() commitStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	s := commitStatus{height: t.Height(), sent: t.sent, committed: t.committed}
+	s := commitStatus{height: t.Height(), sent: t.sent, committed: t.committed, conflicts: t.conflicts}
 	for _, p := range t.pending {
-		if s.oldest.IsZero() || p.sent[0].Before(s.oldest) {
-			s.oldest = p.sent[0]
+		if s.oldest.IsZero() || p.sent.Before(s.oldest) {
+			s.oldest = p.sent
 		}
 	}
 	return s
@@ -199,8 +211,7 @@ func (t *commitTracker) DigestAt(height uint64) (crypto.Digest, bool) {
 func (t *commitTracker) Append(blocks []consensus.Block, batches map[crypto.Digest][]byte) error {
 	// Parse everything before changing any state, so a bad batch leaves the
 	// tracker where it was and the blocks are simply downloaded again
-	var found []crypto.Digest
-	newBatches := make(map[crypto.Digest]bool)
+	var found []execution.Transaction
 	prev := t.TipDigest()
 
 	for _, b := range blocks {
@@ -210,12 +221,6 @@ func (t *commitTracker) Append(blocks []consensus.Block, batches map[crypto.Dige
 		prev = b.Digest()
 
 		for _, bd := range b.Payload {
-			// A batch committed twice still delivers its transactions once
-			if t.seenBatch[bd] || newBatches[bd] {
-				continue
-			}
-			newBatches[bd] = true
-
 			data, ok := batches[bd]
 			if !ok {
 				return fmt.Errorf("batch %v of block %v is missing", bd, b.Digest())
@@ -224,8 +229,11 @@ func (t *commitTracker) Append(blocks []consensus.Block, batches map[crypto.Dige
 			if err != nil {
 				return fmt.Errorf("batch %v: %w", bd, err)
 			}
-			for _, tx := range batch {
-				found = append(found, crypto.NewDigest(tx))
+			for _, raw := range batch {
+				// Malformed transactions aren't ours
+				if tx, err := execution.DeserializeTransaction(raw); err == nil {
+					found = append(found, tx)
+				}
 			}
 		}
 	}
@@ -233,23 +241,27 @@ func (t *commitTracker) Append(blocks []consensus.Block, batches map[crypto.Dige
 	for _, b := range blocks {
 		t.digests = append(t.digests, b.Digest())
 	}
-	for bd := range newBatches {
-		t.seenBatch[bd] = true
-	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, d := range found {
-		// Transactions that aren't ours (or extra copies of ours) are
-		// ignored
-		p := t.pending[d]
-		if p == nil {
+	for _, tx := range found {
+		// Ignore transactions that aren't ours, and ours after the first
+		// with their nonce, which the executor rejects
+		id := idOf(tx)
+		p, ok := t.pending[id]
+		if !ok {
 			continue
 		}
-		p.sent = p.sent[1:]
-		t.committed[p.kind]++
-		if len(p.sent) == 0 {
-			delete(t.pending, d)
+		switch {
+		case crypto.NewDigest(tx.Serialize()) == p.digest:
+			delete(t.pending, id)
+			t.committed[p.kind]++
+		// A different transaction with our nonce. Unless it's a forgery,
+		// which the executor rejects without using the nonce, ours can
+		// never commit
+		case tx.VerifySignature() == nil:
+			delete(t.pending, id)
+			t.conflicts[p.kind]++
 		}
 	}
 
@@ -273,6 +285,9 @@ func (t *commitTracker) check(ctx context.Context) string {
 	if s.committed[kindRegistration] < s.sent[kindRegistration] {
 		line += fmt.Sprintf(", registrations %d of %d", s.committed[kindRegistration], s.sent[kindRegistration])
 	}
+	if c := s.total(s.conflicts); c > 0 {
+		line += fmt.Sprintf(", %d lost to nonce conflicts", c)
+	}
 	if !s.oldest.IsZero() {
 		line += fmt.Sprintf(", oldest pending sent %v ago", time.Since(s.oldest).Round(100*time.Millisecond))
 	}
@@ -289,8 +304,12 @@ func (t *commitTracker) waitForRegistrations(ctx context.Context, timeout time.D
 		err := t.refresh(ctx)
 		s := t.status()
 		done, total := s.committed[kindRegistration], s.sent[kindRegistration]
+		lost := s.conflicts[kindRegistration]
 
-		if err == nil && done == total {
+		if err == nil && done+lost == total {
+			if lost > 0 {
+				log.Printf("%d of %d device registrations lost to nonce conflicts\n", lost, total)
+			}
 			log.Printf("All %d device registrations committed after %v\n", total, time.Since(start).Round(100*time.Millisecond))
 			return
 		}
@@ -337,7 +356,10 @@ func (t *commitTracker) finalCheck(ctx context.Context, wait time.Duration) {
 		s.height, s.committed[kindTransaction], s.sent[kindTransaction],
 		percent(s.committed[kindTransaction], s.sent[kindTransaction]),
 		s.committed[kindRegistration], s.sent[kindRegistration])
-	if missing := s.total(s.sent) - s.total(s.committed); missing > 0 {
+	if c := s.total(s.conflicts); c > 0 {
+		log.Printf("%d sent transaction(s) lost because a different transaction used their nonce first\n", c)
+	}
+	if missing := s.total(s.sent) - s.total(s.committed) - s.total(s.conflicts); missing > 0 {
 		log.Printf("%d sent transaction(s) never committed; the oldest was sent %v ago\n",
 			missing, time.Since(s.oldest).Round(100*time.Millisecond))
 	}

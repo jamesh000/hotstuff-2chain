@@ -1,6 +1,8 @@
 package execution
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
 
 	jmt "github.com/jamesh000/SimpleJMT"
@@ -11,6 +13,7 @@ import (
 //
 //	PermissionKey(user, device) = H(permissionKeyDomain | H(user pubkey) | device) -> Flags (1 byte)
 //	DeviceKey(device)           = H(deviceKeyDomain | device)                      -> owner UserID (32 bytes)
+//	NonceKey(issuer, nonce)     = H(nonceKeyDomain | H(issuer pubkey) | nonce)     -> NonceUsed (1 byte)
 //
 // Records are never deleted (the JMT does not support it): revoking a user's
 // last permission leaves a record with no flags, which means the same as no
@@ -18,9 +21,17 @@ import (
 const (
 	permissionKeyDomain = "hotstuff-2chain/dac/permission/v1\x00"
 	deviceKeyDomain     = "hotstuff-2chain/dac/device/v1\x00"
+	nonceKeyDomain      = "hotstuff-2chain/dac/nonce/v1\x00"
 
 	flagsRecordLen = 1
 )
+
+// NonceUsed is the value of a used nonce's record.
+const NonceUsed byte = 0x01
+
+// ErrNonceUsed is the result of a transaction whose issuer already used its
+// nonce.
+var ErrNonceUsed = errors.New("nonce already used")
 
 // PermissionKey is the state key of a user's record for a device.
 func PermissionKey(user UserID, device DeviceID) Key {
@@ -29,6 +40,16 @@ func PermissionKey(user UserID, device DeviceID) Key {
 	data = append(data, permissionKeyDomain...)
 	data = append(data, userHash[:]...)
 	data = append(data, device[:]...)
+	return jmt.NewHash(data)
+}
+
+// NonceKey is the state key recording that issuer used nonce.
+func NonceKey(issuer UserID, nonce uint64) Key {
+	issuerHash := issuer.Hash()
+	data := make([]byte, 0, len(nonceKeyDomain)+len(issuerHash)+NonceLen)
+	data = append(data, nonceKeyDomain...)
+	data = append(data, issuerHash[:]...)
+	data = binary.BigEndian.AppendUint64(data, nonce)
 	return jmt.NewHash(data)
 }
 
@@ -80,8 +101,16 @@ func DecodeOwner(data []byte) (UserID, error) {
 //     permission on their device.
 //   - Transactions that would change nothing (granting a held permission,
 //     revoking a missing one) fail.
+//   - Each issuer can use a nonce once. A transaction whose nonce is used
+//     fails.
 //
-// Failed transactions are skipped and have no effect.
+// Failed transactions are skipped and have no effect, except that a
+// correctly signed transaction with an unused nonce uses up its nonce even
+// if it fails the rules above. A signed transaction is thus executed at its
+// first inclusion and never again: otherwise one that fails now (say, a
+// revocation of a permission not yet granted) could be replayed by anyone
+// once it would succeed. Malformed and badly signed transactions use
+// nothing, since anyone could forge them.
 type DACExecutor struct {
 	RootIssuer UserID
 }
@@ -157,6 +186,17 @@ func (e DACExecutor) Execute(txs [][]byte, state StateReader) (WriteSet, []TxRes
 			results[i].Err = err
 			continue
 		}
+
+		nonceKey := NonceKey(tx.Issuer, tx.Nonce)
+		used, err := v.get(nonceKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		if used != nil {
+			results[i].Err = fmt.Errorf("%w: %d by %v", ErrNonceUsed, tx.Nonce, tx.Issuer)
+			continue
+		}
+		v.writes[nonceKey] = []byte{NonceUsed}
 
 		if err := e.apply(v, tx); err != nil {
 			if _, ok := err.(txError); ok {

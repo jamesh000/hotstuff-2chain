@@ -78,7 +78,8 @@ type massClient struct {
 	perms map[execution.DeviceID]map[execution.UserID]execution.Flags
 	// node is the mempool node this client submits to. Sticking to one
 	// node keeps the client's transactions in order.
-	node int
+	node   int
+	nonces *NonceSource
 }
 
 type massStats struct {
@@ -292,6 +293,7 @@ func createMassClients(cfg MassConfig, nodes int) ([]*massClient, error) {
 			devices: make([]execution.DeviceID, cfg.DevicesPerClient),
 			perms:   make(map[execution.DeviceID]map[execution.UserID]execution.Flags, cfg.DevicesPerClient),
 			node:    i % nodes,
+			nonces:  NewNonceSource(),
 		}
 		for d := range c.devices {
 			if _, err := crand.Read(c.devices[d][:]); err != nil {
@@ -352,13 +354,14 @@ func connectAll(ctx context.Context, host *network.RoutedHost, addresses []peer.
 func registerDevices(rootKey UserKey, clients []*massClient, host *network.RoutedHost, addresses []peer.ID,
 	tracker *commitTracker) error {
 	sender := network.NewSimpleSender(*host, "client")
+	nonces := NewNonceSource()
 
 	total := 0
 	failed := 0
 	for _, c := range clients {
 		for _, device := range c.devices {
-			tx := execution.NewDeviceRegistration(rootKey.Private, device, c.key.ID)
-			if err := sendTracked(sender, addresses, total%len(addresses), tx.Serialize(), tracker, kindRegistration); err != nil {
+			tx := execution.NewDeviceRegistration(rootKey.Private, nonces.Next(), device, c.key.ID)
+			if err := sendTracked(sender, addresses, total%len(addresses), tx, tracker, kindRegistration); err != nil {
 				failed++
 			}
 			total++
@@ -386,17 +389,18 @@ func sendWithFallback(sender *network.SimpleSender, addresses []peer.ID, preferr
 
 // sendTracked is sendWithFallback, recording the transaction with the
 // tracker if there is one.
-func sendTracked(sender *network.SimpleSender, addresses []peer.ID, preferred int, data []byte,
+func sendTracked(sender *network.SimpleSender, addresses []peer.ID, preferred int, tx execution.Transaction,
 	tracker *commitTracker, kind txKind) error {
 
+	data := tx.Serialize()
 	if tracker == nil {
 		return sendWithFallback(sender, addresses, preferred, data)
 	}
 
-	d := tracker.record(kind, data)
+	tracker.record(kind, tx)
 	err := sendWithFallback(sender, addresses, preferred, data)
 	if err != nil {
-		tracker.unrecord(d)
+		tracker.unrecord(tx)
 	}
 	return err
 }
@@ -448,7 +452,7 @@ func runWorker(ctx context.Context, clients []*massClient, users []execution.Use
 			scheduled++
 
 			tx := c.randomTransaction(rng, users)
-			if err := sendTracked(sender, addresses, c.node, tx.Serialize(), tracker, kindTransaction); err != nil {
+			if err := sendTracked(sender, addresses, c.node, tx, tracker, kindTransaction); err != nil {
 				stats.failed.Add(1)
 				continue
 			}
@@ -487,10 +491,10 @@ func (c *massClient) randomTransaction(rng *rand.Rand, users []execution.UserID)
 	flags := perms[user]
 	if flags.Has(perm.Flag()) {
 		perms[user] = flags &^ perm.Flag()
-		return execution.NewPermissionRevocation(c.key.Private, user, device, perm)
+		return execution.NewPermissionRevocation(c.key.Private, c.nonces.Next(), user, device, perm)
 	}
 	perms[user] = flags | perm.Flag()
-	return execution.NewPermissionGrant(c.key.Private, user, device, perm)
+	return execution.NewPermissionGrant(c.key.Private, c.nonces.Next(), user, device, perm)
 }
 
 // reportStats logs throughput every interval and, with a tracker, how many

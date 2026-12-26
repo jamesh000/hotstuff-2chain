@@ -4,8 +4,17 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
+	"sync/atomic"
 	"testing"
 )
+
+var testNonce atomic.Uint64
+
+// nextNonce returns a nonce no other test transaction uses.
+func nextNonce() uint64 {
+	return testNonce.Add(1)
+}
 
 type memState map[Key][]byte
 
@@ -72,10 +81,12 @@ func (f *fixture) run(txs ...Transaction) WriteSet {
 	return writes
 }
 
-// mustReject checks that a transaction is skipped and writes nothing.
+// mustReject checks that a transaction is skipped, writing only its used
+// nonce.
 func (f *fixture) mustReject(tx Transaction) {
 	f.t.Helper()
-	if writes := f.run(tx); len(writes) != 0 {
+	writes := f.run(tx)
+	if _, ok := writes[NonceKey(tx.Issuer, tx.Nonce)]; len(writes) != 1 || !ok {
 		f.t.Fatalf("%v was accepted, wrote %d records", tx, len(writes))
 	}
 }
@@ -103,9 +114,9 @@ func (f *fixture) wantFlags(u user, d DeviceID, want Flags) {
 func TestRoundTrip(t *testing.T) {
 	issuer, other := newUser(t), newUser(t)
 	for _, tx := range []Transaction{
-		NewDeviceRegistration(issuer.key, device(1), other.id),
-		NewPermissionGrant(issuer.key, other.id, device(2), PermAccess),
-		NewPermissionRevocation(issuer.key, other.id, device(3), PermChperm),
+		NewDeviceRegistration(issuer.key, nextNonce(), device(1), other.id),
+		NewPermissionGrant(issuer.key, nextNonce(), other.id, device(2), PermAccess),
+		NewPermissionRevocation(issuer.key, nextNonce(), other.id, device(3), PermChperm),
 	} {
 		data := tx.Serialize()
 		parsed, err := DeserializeTransaction(data)
@@ -126,7 +137,7 @@ func TestRoundTrip(t *testing.T) {
 
 func TestMalformedTransactions(t *testing.T) {
 	a, b := newUser(t), newUser(t)
-	grant := NewPermissionGrant(a.key, b.id, device(1), PermAccess).Serialize()
+	grant := NewPermissionGrant(a.key, nextNonce(), b.id, device(1), PermAccess).Serialize()
 
 	badPerm := append([]byte{}, grant...)
 	badPerm[permissionBodyLen-1] = byte(FlagOwner)
@@ -146,7 +157,7 @@ func TestMalformedTransactions(t *testing.T) {
 
 func TestSignatures(t *testing.T) {
 	a, b := newUser(t), newUser(t)
-	tx := NewPermissionGrant(a.key, b.id, device(1), PermAccess)
+	tx := NewPermissionGrant(a.key, nextNonce(), b.id, device(1), PermAccess)
 
 	// any change to a signed field invalidates the signature
 	tampered := tx
@@ -158,6 +169,11 @@ func TestSignatures(t *testing.T) {
 	tampered.Issuer = b.id
 	if err := tampered.VerifySignature(); err == nil {
 		t.Fatal("tampered issuer verified")
+	}
+	tampered = tx
+	tampered.Nonce++
+	if err := tampered.VerifySignature(); err == nil {
+		t.Fatal("tampered nonce verified")
 	}
 
 	// a signature over the body without the domain is not valid
@@ -183,28 +199,31 @@ func TestKeysAreDomainSeparated(t *testing.T) {
 	if PermissionKey(u.id, device(1)) == DeviceKey(device(1)) {
 		t.Fatal("permission and device keys collide")
 	}
+	if NonceKey(u.id, 1) == NonceKey(u.id, 2) || NonceKey(u.id, 1) == NonceKey(newUser(t).id, 1) {
+		t.Fatal("nonces share a key")
+	}
 }
 
 func TestRegistration(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := newUser(t), newUser(t)
 
-	f.run(NewDeviceRegistration(f.root.key, device(1), alice.id))
+	f.run(NewDeviceRegistration(f.root.key, nextNonce(), device(1), alice.id))
 	f.wantFlags(alice, device(1), FlagOwner)
 	if !bytes.Equal(f.state[DeviceKey(device(1))], alice.id[:]) {
 		t.Fatal("device record does not hold the owner")
 	}
 
 	// only the root issuer can register
-	f.mustReject(NewDeviceRegistration(alice.key, device(2), alice.id))
-	f.mustReject(NewDeviceRegistration(bob.key, device(2), bob.id))
+	f.mustReject(NewDeviceRegistration(alice.key, nextNonce(), device(2), alice.id))
+	f.mustReject(NewDeviceRegistration(bob.key, nextNonce(), device(2), bob.id))
 
 	// a device can only be registered once, by anyone
-	f.mustReject(NewDeviceRegistration(f.root.key, device(1), bob.id))
-	f.mustReject(NewDeviceRegistration(f.root.key, device(1), alice.id))
+	f.mustReject(NewDeviceRegistration(f.root.key, nextNonce(), device(1), bob.id))
+	f.mustReject(NewDeviceRegistration(f.root.key, nextNonce(), device(1), alice.id))
 
 	// the root issuer can register to itself
-	f.run(NewDeviceRegistration(f.root.key, device(3), f.root.id))
+	f.run(NewDeviceRegistration(f.root.key, nextNonce(), device(3), f.root.id))
 	f.wantFlags(f.root, device(3), FlagOwner)
 }
 
@@ -214,8 +233,8 @@ func TestRegistrationInSameBlock(t *testing.T) {
 
 	// the second registration sees the first one's write
 	f.run(
-		NewDeviceRegistration(f.root.key, device(1), alice.id),
-		NewDeviceRegistration(f.root.key, device(1), bob.id),
+		NewDeviceRegistration(f.root.key, nextNonce(), device(1), alice.id),
+		NewDeviceRegistration(f.root.key, nextNonce(), device(1), bob.id),
 	)
 	f.wantFlags(alice, device(1), FlagOwner)
 	f.wantFlags(bob, device(1), 0)
@@ -228,36 +247,36 @@ func TestOwnerGrantsAndRevokes(t *testing.T) {
 
 	// register and grant in the same block
 	f.run(
-		NewDeviceRegistration(f.root.key, d, alice.id),
-		NewPermissionGrant(alice.key, bob.id, d, PermAccess),
+		NewDeviceRegistration(f.root.key, nextNonce(), d, alice.id),
+		NewPermissionGrant(alice.key, nextNonce(), bob.id, d, PermAccess),
 	)
 	f.wantFlags(bob, d, FlagAccess)
 
 	// granting a held permission is a no-op and fails
-	f.mustReject(NewPermissionGrant(alice.key, bob.id, d, PermAccess))
+	f.mustReject(NewPermissionGrant(alice.key, nextNonce(), bob.id, d, PermAccess))
 
-	f.run(NewPermissionGrant(alice.key, bob.id, d, PermChperm))
+	f.run(NewPermissionGrant(alice.key, nextNonce(), bob.id, d, PermChperm))
 	f.wantFlags(bob, d, FlagAccess|FlagChperm)
 
-	f.run(NewPermissionRevocation(alice.key, bob.id, d, PermAccess))
+	f.run(NewPermissionRevocation(alice.key, nextNonce(), bob.id, d, PermAccess))
 	f.wantFlags(bob, d, FlagChperm)
 
 	// revoking a missing permission fails
-	f.mustReject(NewPermissionRevocation(alice.key, bob.id, d, PermAccess))
+	f.mustReject(NewPermissionRevocation(alice.key, nextNonce(), bob.id, d, PermAccess))
 
 	// revoking the last permission leaves an empty record
-	f.run(NewPermissionRevocation(alice.key, bob.id, d, PermChperm))
+	f.run(NewPermissionRevocation(alice.key, nextNonce(), bob.id, d, PermChperm))
 	if data := f.state[PermissionKey(bob.id, d)]; !bytes.Equal(data, []byte{0}) {
 		t.Fatalf("record %v, want empty flags", data)
 	}
-	f.mustReject(NewPermissionRevocation(alice.key, bob.id, d, PermChperm))
+	f.mustReject(NewPermissionRevocation(alice.key, nextNonce(), bob.id, d, PermChperm))
 
 	// and permissions can be granted again afterwards
-	f.run(NewPermissionGrant(alice.key, bob.id, d, PermAccess))
+	f.run(NewPermissionGrant(alice.key, nextNonce(), bob.id, d, PermAccess))
 	f.wantFlags(bob, d, FlagAccess)
 
 	// the root issuer has no special rights over registered devices
-	f.mustReject(NewPermissionRevocation(f.root.key, bob.id, d, PermAccess))
+	f.mustReject(NewPermissionRevocation(f.root.key, nextNonce(), bob.id, d, PermAccess))
 }
 
 func TestOwnerRecordIsImmutable(t *testing.T) {
@@ -265,17 +284,17 @@ func TestOwnerRecordIsImmutable(t *testing.T) {
 	alice, bob := newUser(t), newUser(t)
 	d := device(1)
 	f.run(
-		NewDeviceRegistration(f.root.key, d, alice.id),
-		NewPermissionGrant(alice.key, bob.id, d, PermChperm),
+		NewDeviceRegistration(f.root.key, nextNonce(), d, alice.id),
+		NewPermissionGrant(alice.key, nextNonce(), bob.id, d, PermChperm),
 	)
 
 	// the owner cannot change their own record
-	f.mustReject(NewPermissionGrant(alice.key, alice.id, d, PermAccess))
-	f.mustReject(NewPermissionRevocation(alice.key, alice.id, d, PermAccess))
+	f.mustReject(NewPermissionGrant(alice.key, nextNonce(), alice.id, d, PermAccess))
+	f.mustReject(NewPermissionRevocation(alice.key, nextNonce(), alice.id, d, PermAccess))
 
 	// nor can a chperm holder change the owner's
-	f.mustReject(NewPermissionGrant(bob.key, alice.id, d, PermAccess))
-	f.mustReject(NewPermissionRevocation(bob.key, alice.id, d, PermChperm))
+	f.mustReject(NewPermissionGrant(bob.key, nextNonce(), alice.id, d, PermAccess))
+	f.mustReject(NewPermissionRevocation(bob.key, nextNonce(), alice.id, d, PermChperm))
 
 	f.wantFlags(alice, d, FlagOwner)
 	if !f.flags(alice, d).Allows(PermAccess) || !f.flags(alice, d).Allows(PermChperm) {
@@ -288,57 +307,57 @@ func TestChperm(t *testing.T) {
 	alice, bob, carol, dave := newUser(t), newUser(t), newUser(t), newUser(t)
 	d := device(1)
 	f.run(
-		NewDeviceRegistration(f.root.key, d, alice.id),
-		NewPermissionGrant(alice.key, bob.id, d, PermChperm),
+		NewDeviceRegistration(f.root.key, nextNonce(), d, alice.id),
+		NewPermissionGrant(alice.key, nextNonce(), bob.id, d, PermChperm),
 	)
 
 	// a chperm holder can grant and revoke access and chperm for others
-	f.run(NewPermissionGrant(bob.key, carol.id, d, PermAccess))
-	f.run(NewPermissionGrant(bob.key, carol.id, d, PermChperm))
+	f.run(NewPermissionGrant(bob.key, nextNonce(), carol.id, d, PermAccess))
+	f.run(NewPermissionGrant(bob.key, nextNonce(), carol.id, d, PermChperm))
 	f.wantFlags(carol, d, FlagAccess|FlagChperm)
 
-	f.run(NewPermissionGrant(carol.key, dave.id, d, PermAccess))
-	f.run(NewPermissionRevocation(carol.key, bob.id, d, PermChperm))
+	f.run(NewPermissionGrant(carol.key, nextNonce(), dave.id, d, PermAccess))
+	f.run(NewPermissionRevocation(carol.key, nextNonce(), bob.id, d, PermChperm))
 	f.wantFlags(bob, d, 0)
 	f.wantFlags(dave, d, FlagAccess)
 
 	// bob lost chperm, so he can no longer change permissions
-	f.mustReject(NewPermissionRevocation(bob.key, dave.id, d, PermAccess))
+	f.mustReject(NewPermissionRevocation(bob.key, nextNonce(), dave.id, d, PermAccess))
 
 	// chperm holders cannot change their own permissions
-	f.mustReject(NewPermissionGrant(carol.key, carol.id, d, PermAccess))
-	f.mustReject(NewPermissionRevocation(carol.key, carol.id, d, PermChperm))
+	f.mustReject(NewPermissionGrant(carol.key, nextNonce(), carol.id, d, PermAccess))
+	f.mustReject(NewPermissionRevocation(carol.key, nextNonce(), carol.id, d, PermChperm))
 	f.wantFlags(carol, d, FlagAccess|FlagChperm)
 
 	// access alone does not allow changing permissions
-	f.mustReject(NewPermissionGrant(dave.key, bob.id, d, PermAccess))
+	f.mustReject(NewPermissionGrant(dave.key, nextNonce(), bob.id, d, PermAccess))
 
 	// chperm is per device
 	other := device(2)
-	f.run(NewDeviceRegistration(f.root.key, other, alice.id))
-	f.mustReject(NewPermissionGrant(carol.key, dave.id, other, PermAccess))
+	f.run(NewDeviceRegistration(f.root.key, nextNonce(), other, alice.id))
+	f.mustReject(NewPermissionGrant(carol.key, nextNonce(), dave.id, other, PermAccess))
 }
 
 func TestUnregisteredDevice(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := newUser(t), newUser(t)
-	f.mustReject(NewPermissionGrant(alice.key, bob.id, device(9), PermAccess))
-	f.mustReject(NewPermissionGrant(f.root.key, bob.id, device(9), PermAccess))
+	f.mustReject(NewPermissionGrant(alice.key, nextNonce(), bob.id, device(9), PermAccess))
+	f.mustReject(NewPermissionGrant(f.root.key, nextNonce(), bob.id, device(9), PermAccess))
 }
 
 func TestInvalidTransactionsAreSkipped(t *testing.T) {
 	f := newFixture(t)
 	alice := newUser(t)
 
-	forged := NewDeviceRegistration(f.root.key, device(1), alice.id)
+	forged := NewDeviceRegistration(f.root.key, nextNonce(), device(1), alice.id)
 	forged.Device = device(2)
 
 	writes, results, err := f.exec.Execute([][]byte{
 		nil,
 		{0xFF},
 		forged.Serialize(),
-		NewDeviceRegistration(f.root.key, device(3), alice.id).Serialize(),
-		NewDeviceRegistration(f.root.key, device(3), alice.id).Serialize(),
+		NewDeviceRegistration(f.root.key, nextNonce(), device(3), alice.id).Serialize(),
+		NewDeviceRegistration(f.root.key, nextNonce(), device(3), alice.id).Serialize(),
 	}, f.state)
 	if err != nil {
 		t.Fatal(err)
@@ -361,11 +380,92 @@ func TestInvalidTransactionsAreSkipped(t *testing.T) {
 		t.Errorf("Skipped = %d, want 4", Skipped(results))
 	}
 
-	if len(writes) != 2 {
-		t.Fatalf("writes = %d, want 2", len(writes))
+	// The registration's two records, and the nonces of both registrations
+	// (the second is rejected, but still uses its nonce); the malformed and
+	// forged transactions use none
+	if len(writes) != 4 {
+		t.Fatalf("writes = %d, want 4", len(writes))
+	}
+	if _, ok := writes[NonceKey(forged.Issuer, forged.Nonce)]; ok {
+		t.Fatal("forged transaction used its nonce")
 	}
 	f.wantFlags(alice, device(2), 0)
 	f.wantFlags(alice, device(3), FlagOwner)
+}
+
+func TestNonceReplay(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := newUser(t), newUser(t)
+	d := device(1)
+	f.run(NewDeviceRegistration(f.root.key, nextNonce(), d, alice.id))
+
+	execute := func(txs ...Transaction) []TxResult {
+		t.Helper()
+		raw := make([][]byte, 0, len(txs))
+		for _, tx := range txs {
+			raw = append(raw, tx.Serialize())
+		}
+		writes, results, err := f.exec.Execute(raw, f.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.state.apply(writes)
+		return results
+	}
+	wantUsed := func(r TxResult) {
+		t.Helper()
+		if !errors.Is(r.Err, ErrNonceUsed) {
+			t.Fatalf("err = %v, want %v", r.Err, ErrNonceUsed)
+		}
+	}
+
+	// Replayed in the same block and in a later one
+	grant := NewPermissionGrant(alice.key, 7, bob.id, d, PermAccess)
+	if r := execute(grant, grant); !r[0].Applied() {
+		t.Fatal(r[0].Err)
+	} else {
+		wantUsed(r[1])
+	}
+	revoke := NewPermissionRevocation(alice.key, 8, bob.id, d, PermAccess)
+	if r := execute(revoke); !r[0].Applied() {
+		t.Fatal(r[0].Err)
+	}
+	// The grant would apply again now, but its nonce is used
+	wantUsed(execute(grant)[0])
+	f.wantFlags(bob, d, 0)
+
+	// A different transaction can't reuse the nonce either
+	wantUsed(execute(NewPermissionGrant(alice.key, 7, bob.id, d, PermChperm))[0])
+
+	// A transaction that fails uses its nonce, so it can't be replayed once
+	// it would succeed
+	early := NewPermissionRevocation(alice.key, 9, bob.id, d, PermChperm)
+	if r := execute(early); r[0].Applied() || errors.Is(r[0].Err, ErrNonceUsed) {
+		t.Fatalf("early revocation: %v", r[0].Err)
+	}
+	if r := execute(NewPermissionGrant(alice.key, 10, bob.id, d, PermChperm)); !r[0].Applied() {
+		t.Fatal(r[0].Err)
+	}
+	wantUsed(execute(early)[0])
+	f.wantFlags(bob, d, FlagChperm)
+
+	// A forgery using someone's nonce doesn't use it up
+	forged := NewPermissionGrant(alice.key, 11, bob.id, d, PermAccess)
+	forged.Device = device(2)
+	if r := execute(forged); r[0].Err != ErrBadSignature {
+		t.Fatalf("forged: %v", r[0].Err)
+	}
+	if r := execute(NewPermissionGrant(alice.key, 11, bob.id, d, PermAccess)); !r[0].Applied() {
+		t.Fatal(r[0].Err)
+	}
+
+	// Nonces are per issuer, and needn't be in order
+	if r := execute(
+		NewDeviceRegistration(f.root.key, 7, device(5), bob.id),
+		NewPermissionRevocation(alice.key, 1, bob.id, d, PermAccess),
+	); !r[0].Applied() || !r[1].Applied() {
+		t.Fatal(r[0].Err, r[1].Err)
+	}
 }
 
 func TestCorruptStateAbortsBlock(t *testing.T) {
@@ -374,7 +474,7 @@ func TestCorruptStateAbortsBlock(t *testing.T) {
 	f.state[PermissionKey(alice.id, device(1))] = []byte{0x01, 0x02}
 
 	_, _, err := f.exec.Execute([][]byte{
-		NewPermissionGrant(alice.key, bob.id, device(1), PermAccess).Serialize(),
+		NewPermissionGrant(alice.key, nextNonce(), bob.id, device(1), PermAccess).Serialize(),
 	}, f.state)
 	if err == nil {
 		t.Fatal("corrupt record did not abort the block")

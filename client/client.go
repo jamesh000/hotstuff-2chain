@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jamesh000/hotstuff-2chain/crypto"
@@ -20,11 +21,12 @@ import (
 
 const usage = `commands:
   whoami                                   print this user's id
-  register <device> <owner>                register a device (root issuer only)
-  grant <user> <device> <access|chperm>    grant a permission
-  revoke <user> <device> <access|chperm>   revoke a permission
+  register <device> <owner> [nonce]               register a device (root issuer only)
+  grant <user> <device> <access|chperm> [nonce]   grant a permission
+  revoke <user> <device> <access|chperm> [nonce]  revoke a permission
   quit
-users are base64 public keys (or "self"), devices are 32 hex digits`
+users are base64 public keys (or "self"), devices are 32 hex digits;
+nonces default to an unused one, and each can be used only once per user`
 
 // Run starts an interactive transaction client. The user's key is loaded
 // from keyFile, which is created with a new key if it does not exist.
@@ -62,6 +64,8 @@ func Run(committeeFile string, keyFile string) error {
 	sender := network.NewSimpleSender(*host, "client")
 	_, addresses := committee.Mempool.BroadcastAddresses(crypto.PublicKey{})
 
+	nonces := NewNonceSource()
+
 	send := func(tx execution.Transaction) {
 		sender.LuckyBroadcast(addresses, tx.Serialize(), 1)
 		log.Printf("Sent %v\n", tx)
@@ -84,7 +88,7 @@ func Run(committeeFile string, keyFile string) error {
 			return nil
 		}
 
-		tx, err := parseCommand(key, fields)
+		tx, err := parseCommand(key, nonces, fields)
 		if err != nil {
 			fmt.Println(err)
 			continue
@@ -99,12 +103,19 @@ func Run(committeeFile string, keyFile string) error {
 
 // parseCommand turns a command line into a signed transaction. It returns a
 // nil transaction for commands that don't submit anything.
-func parseCommand(key UserKey, fields []string) (*execution.Transaction, error) {
+func parseCommand(key UserKey, nonces *NonceSource, fields []string) (*execution.Transaction, error) {
 	parseUser := func(s string) (execution.UserID, error) {
 		if s == "self" {
 			return key.ID, nil
 		}
 		return execution.ParseUserID(s)
+	}
+	// nonce takes the optional nonce after n arguments
+	nonce := func(n int) (uint64, error) {
+		if len(fields) == n+2 {
+			return strconv.ParseUint(fields[n+1], 10, 64)
+		}
+		return nonces.Next(), nil
 	}
 
 	switch fields[0] {
@@ -113,8 +124,8 @@ func parseCommand(key UserKey, fields []string) (*execution.Transaction, error) 
 		return nil, nil
 
 	case "register":
-		if len(fields) != 3 {
-			return nil, fmt.Errorf("usage: register <device> <owner>")
+		if len(fields) != 3 && len(fields) != 4 {
+			return nil, fmt.Errorf("usage: register <device> <owner> [nonce]")
 		}
 		device, err := execution.ParseDeviceID(fields[1])
 		if err != nil {
@@ -124,12 +135,16 @@ func parseCommand(key UserKey, fields []string) (*execution.Transaction, error) 
 		if err != nil {
 			return nil, err
 		}
-		tx := execution.NewDeviceRegistration(key.Private, device, owner)
+		n, err := nonce(2)
+		if err != nil {
+			return nil, fmt.Errorf("invalid nonce: %w", err)
+		}
+		tx := execution.NewDeviceRegistration(key.Private, n, device, owner)
 		return &tx, nil
 
 	case "grant", "revoke":
-		if len(fields) != 4 {
-			return nil, fmt.Errorf("usage: %s <user> <device> <access|chperm>", fields[0])
+		if len(fields) != 4 && len(fields) != 5 {
+			return nil, fmt.Errorf("usage: %s <user> <device> <access|chperm> [nonce]", fields[0])
 		}
 		user, err := parseUser(fields[1])
 		if err != nil {
@@ -144,11 +159,16 @@ func parseCommand(key UserKey, fields []string) (*execution.Transaction, error) 
 			return nil, err
 		}
 
+		n, err := nonce(3)
+		if err != nil {
+			return nil, fmt.Errorf("invalid nonce: %w", err)
+		}
+
 		var tx execution.Transaction
 		if fields[0] == "grant" {
-			tx = execution.NewPermissionGrant(key.Private, user, device, perm)
+			tx = execution.NewPermissionGrant(key.Private, n, user, device, perm)
 		} else {
-			tx = execution.NewPermissionRevocation(key.Private, user, device, perm)
+			tx = execution.NewPermissionRevocation(key.Private, n, user, device, perm)
 		}
 		return &tx, nil
 

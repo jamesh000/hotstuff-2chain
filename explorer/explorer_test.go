@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jamesh000/hotstuff-2chain/consensus"
@@ -29,6 +30,13 @@ func newUser(t *testing.T) user {
 		t.Fatal(err)
 	}
 	return user{priv, id}
+}
+
+var testNonce atomic.Uint64
+
+// nextNonce returns a nonce no other test transaction uses.
+func nextNonce() uint64 {
+	return testNonce.Add(1)
 }
 
 func device(i byte) execution.DeviceID {
@@ -98,22 +106,22 @@ func TestReplayAndIndexVersions(t *testing.T) {
 	b := newBuilder(t, root)
 
 	b1 := b.block(
-		execution.NewDeviceRegistration(root.key, device(1), alice.id),
-		execution.NewDeviceRegistration(root.key, device(2), bob.id),
-		execution.NewDeviceRegistration(alice.key, device(3), alice.id), // not the root issuer
+		execution.NewDeviceRegistration(root.key, nextNonce(), device(1), alice.id),
+		execution.NewDeviceRegistration(root.key, nextNonce(), device(2), bob.id),
+		execution.NewDeviceRegistration(alice.key, nextNonce(), device(3), alice.id), // not the root issuer
 	)
 	b2 := b.block()
 	b3 := b.block(
-		execution.NewPermissionGrant(alice.key, carol.id, device(1), execution.PermAccess),
-		execution.NewPermissionGrant(alice.key, carol.id, device(1), execution.PermChperm),
-		execution.NewPermissionGrant(alice.key, carol.id, device(1), execution.PermAccess), // already held
+		execution.NewPermissionGrant(alice.key, nextNonce(), carol.id, device(1), execution.PermAccess),
+		execution.NewPermissionGrant(alice.key, nextNonce(), carol.id, device(1), execution.PermChperm),
+		execution.NewPermissionGrant(alice.key, nextNonce(), carol.id, device(1), execution.PermAccess), // already held
 	)
 	b4 := b.block(
-		execution.NewPermissionRevocation(alice.key, carol.id, device(1), execution.PermAccess),
-		execution.NewPermissionRevocation(alice.key, carol.id, device(1), execution.PermChperm),
+		execution.NewPermissionRevocation(alice.key, nextNonce(), carol.id, device(1), execution.PermAccess),
+		execution.NewPermissionRevocation(alice.key, nextNonce(), carol.id, device(1), execution.PermChperm),
 	)
 	b5 := b.block(
-		execution.NewPermissionGrant(bob.key, bob.id, device(2), execution.PermAccess), // own record
+		execution.NewPermissionGrant(bob.key, nextNonce(), bob.id, device(2), execution.PermAccess), // own record
 	)
 	b.block()
 
@@ -199,12 +207,12 @@ func TestCLISession(t *testing.T) {
 	root, alice, bob := newUser(t), newUser(t), newUser(t)
 	b := newBuilder(t, root)
 	b.block(
-		execution.NewDeviceRegistration(root.key, device(0xAB), alice.id),
+		execution.NewDeviceRegistration(root.key, nextNonce(), device(0xAB), alice.id),
 	)
 	b.block()
 	b.block(
-		execution.NewPermissionGrant(alice.key, bob.id, device(0xAB), execution.PermAccess),
-		execution.NewPermissionRevocation(alice.key, bob.id, device(0xAB), execution.PermChperm),
+		execution.NewPermissionGrant(alice.key, nextNonce(), bob.id, device(0xAB), execution.PermAccess),
+		execution.NewPermissionRevocation(alice.key, nextNonce(), bob.id, device(0xAB), execution.PermChperm),
 	)
 
 	var out bytes.Buffer

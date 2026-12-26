@@ -2,6 +2,7 @@ package execution
 
 import (
 	"crypto/ed25519"
+	"encoding/binary"
 	"errors"
 	"fmt"
 )
@@ -9,12 +10,14 @@ import (
 // Transaction wire format. All fields are fixed length; the signature covers
 // SignatureDomain followed by every byte before the signature.
 //
-//	DeviceRegistration:   type | issuer (32) | device (16) | owner (32)          | signature (64)
-//	PermissionGrant:      type | issuer (32) | user (32)   | device (16) | perm  | signature (64)
-//	PermissionRevocation: type | issuer (32) | user (32)   | device (16) | perm  | signature (64)
+//	DeviceRegistration:   type | issuer (32) | nonce (8) | device (16) | owner (32)          | signature (64)
+//	PermissionGrant:      type | issuer (32) | nonce (8) | user (32)   | device (16) | perm  | signature (64)
+//	PermissionRevocation: type | issuer (32) | nonce (8) | user (32)   | device (16) | perm  | signature (64)
 //
-// Users are identified by their Ed25519 public key. There is no replay
-// protection yet: a signed transaction is valid wherever it is included.
+// Users are identified by their Ed25519 public key. The nonce is a big
+// endian uint64 chosen by the issuer; each issuer can use a nonce only once
+// (see DACExecutor), so a signed transaction can't be replayed. Nonces need
+// not be sequential: any unused value is accepted, in any order.
 
 // TxType identifies the kind of transaction.
 type TxType byte
@@ -40,13 +43,16 @@ func (t TxType) String() string {
 
 // SignatureDomain is prepended to the transaction body before signing so that
 // transaction signatures can never be valid for any other purpose.
-const SignatureDomain = "hotstuff-2chain/dac/tx/v1\x00"
+// v2 added the nonce; v1 signatures are not valid for v2 transactions.
+const SignatureDomain = "hotstuff-2chain/dac/tx/v2\x00"
 
 const (
 	SignatureLen = ed25519.SignatureSize
+	NonceLen     = 8
 
-	registrationBodyLen = 1 + UserIDLen + DeviceIDLen + UserIDLen
-	permissionBodyLen   = 1 + UserIDLen + UserIDLen + DeviceIDLen + 1
+	headerLen           = 1 + UserIDLen + NonceLen
+	registrationBodyLen = headerLen + DeviceIDLen + UserIDLen
+	permissionBodyLen   = headerLen + UserIDLen + DeviceIDLen + 1
 
 	RegistrationTxLen = registrationBodyLen + SignatureLen
 	PermissionTxLen   = permissionBodyLen + SignatureLen
@@ -59,6 +65,8 @@ var ErrBadSignature = errors.New("invalid transaction signature")
 type Transaction struct {
 	Type   TxType
 	Issuer UserID
+	// Nonce distinguishes the issuer's transactions; each can be used once.
+	Nonce uint64
 	// User is the owner for device registrations and the affected user for
 	// permission transactions.
 	User   UserID
@@ -70,42 +78,45 @@ type Transaction struct {
 
 // NewDeviceRegistration builds a registration of device to owner, signed by
 // the issuer's key.
-func NewDeviceRegistration(issuer ed25519.PrivateKey, device DeviceID, owner UserID) Transaction {
-	tx := Transaction{Type: TxDeviceRegistration, User: owner, Device: device}
+func NewDeviceRegistration(issuer ed25519.PrivateKey, nonce uint64, device DeviceID, owner UserID) Transaction {
+	tx := Transaction{Type: TxDeviceRegistration, Nonce: nonce, User: owner, Device: device}
 	tx.Sign(issuer)
 	return tx
 }
 
 // NewPermissionGrant builds a grant of perm on device to user, signed by the
 // issuer's key.
-func NewPermissionGrant(issuer ed25519.PrivateKey, user UserID, device DeviceID, perm Permission) Transaction {
-	tx := Transaction{Type: TxPermissionGrant, User: user, Device: device, Permission: perm}
+func NewPermissionGrant(issuer ed25519.PrivateKey, nonce uint64, user UserID, device DeviceID, perm Permission) Transaction {
+	tx := Transaction{Type: TxPermissionGrant, Nonce: nonce, User: user, Device: device, Permission: perm}
 	tx.Sign(issuer)
 	return tx
 }
 
 // NewPermissionRevocation builds a revocation of perm on device from user,
 // signed by the issuer's key.
-func NewPermissionRevocation(issuer ed25519.PrivateKey, user UserID, device DeviceID, perm Permission) Transaction {
-	tx := Transaction{Type: TxPermissionRevocation, User: user, Device: device, Permission: perm}
+func NewPermissionRevocation(issuer ed25519.PrivateKey, nonce uint64, user UserID, device DeviceID, perm Permission) Transaction {
+	tx := Transaction{Type: TxPermissionRevocation, Nonce: nonce, User: user, Device: device, Permission: perm}
 	tx.Sign(issuer)
 	return tx
 }
 
 // body returns the signed part of the encoding.
 func (tx Transaction) body() []byte {
-	switch tx.Type {
-	case TxDeviceRegistration:
-		data := make([]byte, 0, registrationBodyLen)
+	header := func(capacity int) []byte {
+		data := make([]byte, 0, capacity)
 		data = append(data, byte(tx.Type))
 		data = append(data, tx.Issuer[:]...)
+		return binary.BigEndian.AppendUint64(data, tx.Nonce)
+	}
+
+	switch tx.Type {
+	case TxDeviceRegistration:
+		data := header(registrationBodyLen)
 		data = append(data, tx.Device[:]...)
 		data = append(data, tx.User[:]...)
 		return data
 	case TxPermissionGrant, TxPermissionRevocation:
-		data := make([]byte, 0, permissionBodyLen)
-		data = append(data, byte(tx.Type))
-		data = append(data, tx.Issuer[:]...)
+		data := header(permissionBodyLen)
 		data = append(data, tx.User[:]...)
 		data = append(data, tx.Device[:]...)
 		data = append(data, byte(tx.Permission))
@@ -155,6 +166,10 @@ func DeserializeTransaction(data []byte) (Transaction, error) {
 		copy(dst, rest[:len(dst)])
 		rest = rest[len(dst):]
 	}
+	takeNonce := func() {
+		tx.Nonce = binary.BigEndian.Uint64(rest)
+		rest = rest[NonceLen:]
+	}
 
 	switch tx.Type {
 	case TxDeviceRegistration:
@@ -162,6 +177,7 @@ func DeserializeTransaction(data []byte) (Transaction, error) {
 			return Transaction{}, fmt.Errorf("%v has length %d, want %d", tx.Type, len(data), RegistrationTxLen)
 		}
 		take(tx.Issuer[:])
+		takeNonce()
 		take(tx.Device[:])
 		take(tx.User[:])
 	case TxPermissionGrant, TxPermissionRevocation:
@@ -169,6 +185,7 @@ func DeserializeTransaction(data []byte) (Transaction, error) {
 			return Transaction{}, fmt.Errorf("%v has length %d, want %d", tx.Type, len(data), PermissionTxLen)
 		}
 		take(tx.Issuer[:])
+		takeNonce()
 		take(tx.User[:])
 		take(tx.Device[:])
 		tx.Permission = Permission(rest[0])
@@ -198,9 +215,9 @@ func ValidateTransaction(data []byte) error {
 func (tx Transaction) String() string {
 	switch tx.Type {
 	case TxDeviceRegistration:
-		return fmt.Sprintf("DeviceRegistration(issuer %v, device %v, owner %v)", tx.Issuer, tx.Device, tx.User)
+		return fmt.Sprintf("DeviceRegistration(issuer %v, nonce %d, device %v, owner %v)", tx.Issuer, tx.Nonce, tx.Device, tx.User)
 	case TxPermissionGrant, TxPermissionRevocation:
-		return fmt.Sprintf("%v(issuer %v, user %v, device %v, %v)", tx.Type, tx.Issuer, tx.User, tx.Device, tx.Permission)
+		return fmt.Sprintf("%v(issuer %v, nonce %d, user %v, device %v, %v)", tx.Type, tx.Issuer, tx.Nonce, tx.User, tx.Device, tx.Permission)
 	default:
 		return tx.Type.String()
 	}

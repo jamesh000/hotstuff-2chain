@@ -63,17 +63,23 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 		}
 	}
 
-	want := make([]execution.Transaction, 0, numNodes*2)
+	// The grants are submitted once the registrations have committed: a
+	// grant executed first would fail, using up its nonce for good
+	registrations := make([]execution.Transaction, 0, numNodes)
+	grants := make([]execution.Transaction, 0, numNodes)
 	for i, user := range users {
 		var device execution.DeviceID
 		device[0] = byte(i + 1)
 		next := users[(i+1)%len(users)].ID
-		want = append(want, execution.NewDeviceRegistration(rootIssuer.Private, device, user.ID))
-		want = append(want, execution.NewPermissionGrant(user.Private, next, device, execution.PermAccess))
+		// The root issuer's registrations need distinct nonces; each user
+		// issues only one transaction
+		registrations = append(registrations, execution.NewDeviceRegistration(rootIssuer.Private, uint64(i), device, user.ID))
+		grants = append(grants, execution.NewPermissionGrant(user.Private, 0, next, device, execution.PermAccess))
 	}
+	want := append(append([]execution.Transaction{}, registrations...), grants...)
 
 	// A transaction with a bad signature, which the mempool must drop
-	forged := execution.NewDeviceRegistration(users[0].Private, execution.DeviceID{0xFF}, users[0].ID)
+	forged := execution.NewDeviceRegistration(users[0].Private, 0, execution.DeviceID{0xFF}, users[0].ID)
 	forged.Issuer = rootIssuer.ID
 
 	// Track, per node, which of the wanted transactions have been committed.
@@ -118,54 +124,63 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 	sender := network.NewSimpleSender(*clientHost, "client")
 	_, addresses := committee.Mempool.BroadcastAddresses(crypto.PublicKey{})
 
-	broadcastAll := func() {
-		for _, tx := range want {
-			sender.LuckyBroadcast(addresses, tx.Serialize(), uint(len(addresses)))
-		}
-		sender.LuckyBroadcast(addresses, forged.Serialize(), uint(len(addresses)))
-	}
-
-	broadcastAll()
-
-	allCommitted := func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		for i := range nodes {
-			for _, tx := range want {
-				if !seen[i][tx] {
-					return false
-				}
+	// submit sends txs (and the forgery) and waits until every node has
+	// committed them
+	submit := func(txs []execution.Transaction) {
+		broadcastAll := func() {
+			for _, tx := range txs {
+				sender.LuckyBroadcast(addresses, tx.Serialize(), uint(len(addresses)))
 			}
+			sender.LuckyBroadcast(addresses, forged.Serialize(), uint(len(addresses)))
 		}
-		return true
-	}
 
-	deadline := time.Now().Add(60 * time.Second)
-	resendTicker := time.NewTicker(3 * time.Second)
-	defer resendTicker.Stop()
+		broadcastAll()
 
-	for !allCommitted() {
-		if time.Now().After(deadline) {
+		allCommitted := func() bool {
 			mu.Lock()
+			defer mu.Unlock()
 			for i := range nodes {
-				for _, tx := range want {
+				for _, tx := range txs {
 					if !seen[i][tx] {
-						t.Errorf("node %d never committed %v", i, tx)
+						return false
 					}
 				}
 			}
-			mu.Unlock()
-			t.Fatalf("timed out waiting for all transactions to be committed")
+			return true
 		}
 
-		select {
-		case <-resendTicker.C:
-			// Resend in case a transaction never reached any node (e.g. the
-			// client dialed a peer before it was reachable).
-			broadcastAll()
-		case <-time.After(100 * time.Millisecond):
+		deadline := time.Now().Add(60 * time.Second)
+		resendTicker := time.NewTicker(3 * time.Second)
+		defer resendTicker.Stop()
+
+		for !allCommitted() {
+			if time.Now().After(deadline) {
+				mu.Lock()
+				for i := range nodes {
+					for _, tx := range txs {
+						if !seen[i][tx] {
+							t.Errorf("node %d never committed %v", i, tx)
+						}
+					}
+				}
+				mu.Unlock()
+				t.Fatalf("timed out waiting for all transactions to be committed")
+			}
+
+			select {
+			case <-resendTicker.C:
+				// Resend in case a transaction never reached any node (e.g.
+				// the client dialed a peer before it was reachable). Copies
+				// committed after the first are rejected for reusing its
+				// nonce.
+				broadcastAll()
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
+
+	submit(registrations)
+	submit(grants)
 
 	// Blocks reach Commits only once archived, so every node's archive now
 	// holds the transactions. Download the chain from all of them and
@@ -187,17 +202,17 @@ func TestCommitteeCommitsSubmittedTransactions(t *testing.T) {
 		t.Errorf("%d blocks' state roots do not match the replayed state", chain.RootMismatches)
 	}
 
-	applied := make(map[execution.Transaction]bool)
+	applied := make(map[execution.Transaction]int)
 	for _, b := range chain.Blocks {
 		for _, e := range b.Txs {
 			if e.Tx != nil && e.Result.Applied() {
-				applied[*e.Tx] = true
+				applied[*e.Tx]++
 			}
 		}
 	}
 	for _, tx := range want {
-		if !applied[tx] {
-			t.Errorf("the replayed chain never applied %v", tx)
+		if applied[tx] != 1 {
+			t.Errorf("the replayed chain applied %v %d times, want once", tx, applied[tx])
 		}
 	}
 
