@@ -1,11 +1,9 @@
 package node
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"log"
-	"os"
 
 	"github.com/jamesh000/hotstuff-2chain/archive"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
@@ -152,24 +150,31 @@ func (n *Node) BatchTransactions(digest crypto.Digest) ([]execution.Transaction,
 }
 
 func (n *Node) ProcessBlocks() {
-	log.Println("STARTED PROCESSING BLOCKS")
-	w := bufio.NewWriter(os.Stdout)
+	/*
+		log.Println("STARTED PROCESSING BLOCKS")
+		w := bufio.NewWriter(os.Stdout)
+		for block := range n.Commits() {
+			fmt.Fprintf(w, "%v HAS BEEN COMMITTED!\n", block)
+			fmt.Fprintln(w, "It contains the following batches:")
+			for _, digest := range block.Payload {
+				fmt.Fprintf(w, "Batch %v:\n", digest)
+
+				txs, err := n.BatchTransactions(digest)
+				if err != nil {
+					fmt.Fprintf(w, "  %v\n", err)
+					continue
+				}
+
+				for _, parsed := range txs {
+					fmt.Fprintf(w, "  %v\n", parsed)
+				}
+			}
+			w.Flush()
+	}*/
+
 	for block := range n.Commits() {
-		fmt.Fprintf(w, "%v HAS BEEN COMMITTED!\n", block)
-		fmt.Fprintln(w, "It contains the following batches:")
-		for _, digest := range block.Payload {
-			fmt.Fprintf(w, "Batch %v:\n", digest)
-
-			txs, err := n.BatchTransactions(digest)
-			if err != nil {
-				fmt.Fprintf(w, "  %v\n", err)
-				continue
-			}
-
-			for _, parsed := range txs {
-				fmt.Fprintf(w, "  %v\n", parsed)
-			}
+		if block.Round%100 == 0 {
+			fmt.Printf("Round %v reached\n", block.Round)
 		}
-		w.Flush()
 	}
 }

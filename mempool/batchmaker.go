@@ -116,7 +116,7 @@ func DeserializeBatch(data []byte) (Batch, error) {
 }
 
 func (bm *batchMaker) seal() {
-	log.Println("Sealing batch...")
+	//log.Println("Sealing batch...")
 
 	sealed := SerializeBatch(bm.currentBatch)
 	bm.currentBatch = make(Batch, 0, 2*bm.batchSize)
