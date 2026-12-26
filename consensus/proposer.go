@@ -3,7 +3,6 @@ package consensus
 import (
 	"context"
 	"log"
-	"time"
 
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 	"github.com/jamesh000/hotstuff-2chain/network"
@@ -95,9 +94,11 @@ func (p Proposer) makeBlock(round Round, qc QC, tc *TC, stateRoot crypto.Digest)
 	}
 
 	// for debugging, slows the creation of blocks when there is no payload
-	if len(payload) == 0 {
-		time.Sleep(3 * time.Second)
-	}
+	/*
+		if len(payload) == 0 {
+			time.Sleep(3 * time.Second)
+		}
+	*/
 
 	block := NewBlock(qc, tc, p.name, round, payload, stateRoot, p.signatureService)
 
