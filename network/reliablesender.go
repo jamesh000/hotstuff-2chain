@@ -108,7 +108,7 @@ func (c reliableConnection) run() {
 		if err != nil {
 			log.Printf("Failed to connect to peer %v: %v\n", c.address, err)
 
-			timer := time.NewTimer(time.Duration(delay) * time.Millisecond)
+			timer := time.NewTimer(time.Duration(c.retryDelay) * time.Millisecond)
 
 		waiter:
 			for {
@@ -134,8 +134,6 @@ func (c reliableConnection) run() {
 }
 
 func (c reliableConnection) keepAlive(stream msgio.ReadWriteCloser) error {
-	defer stream.Close()
-
 	pendingReplies := new(deque.Deque[innerMessage])
 
 	readerCh := make(chan []byte, 10)

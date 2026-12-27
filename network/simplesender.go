@@ -4,20 +4,16 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"sync"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-msgio"
 )
 
-var zeroValueSenderMu sync.Mutex
-
 type SimpleSender struct {
 	connections map[peer.ID]connChannels
 	host        RoutedHost
 	proto       protocol.ID
-	mu          *sync.Mutex
 }
 
 func NewSimpleSender(host RoutedHost, proto protocol.ID) *SimpleSender {
@@ -25,64 +21,23 @@ func NewSimpleSender(host RoutedHost, proto protocol.ID) *SimpleSender {
 		connections: make(map[peer.ID]connChannels),
 		host:        host,
 		proto:       proto,
-		mu:          &sync.Mutex{},
-	}
-}
-
-func (sender SimpleSender) mutex() *sync.Mutex {
-	if sender.mu != nil {
-		return sender.mu
-	}
-	return &zeroValueSenderMu
-}
-
-func (sender SimpleSender) getConnection(pid peer.ID) (connChannels, bool) {
-	sender.mutex().Lock()
-	defer sender.mutex().Unlock()
-	conn, ok := sender.connections[pid]
-	return conn, ok
-}
-
-func (sender SimpleSender) setConnection(pid peer.ID, conn connChannels) {
-	sender.mutex().Lock()
-	defer sender.mutex().Unlock()
-	sender.connections[pid] = conn
-}
-
-func (sender SimpleSender) dropConnection(pid peer.ID, conn connChannels) {
-	sender.mutex().Lock()
-	defer sender.mutex().Unlock()
-	if current, ok := sender.connections[pid]; ok && current.receiver == conn.receiver && current.errCh == conn.errCh {
-		delete(sender.connections, pid)
 	}
 }
 
 func (sender SimpleSender) Send(pid peer.ID, data []byte) error {
-	if conn, ok := sender.getConnection(pid); ok {
-		// Check whether the connection already failed before trying to queue
-		// on its receiver channel.
+	conn, ok := sender.connections[pid]
+	if ok {
 		select {
+		case conn.receiver <- data:
+			return nil
 		case <-conn.errCh:
-			sender.dropConnection(pid, conn)
-		default:
-			select {
-			case conn.receiver <- data:
-				select {
-				case <-conn.errCh:
-					sender.dropConnection(pid, conn)
-				default:
-					return nil
-				}
-			case <-conn.errCh:
-				sender.dropConnection(pid, conn)
-			}
 		}
 	}
 
-	conn := spawnConnection(pid, sender.host, sender.proto)
+	conn = spawnConnection(pid, sender.host, sender.proto)
 	select {
 	case conn.receiver <- data:
-		sender.setConnection(pid, conn)
+		sender.connections[pid] = conn
 		return nil
 	case err := <-conn.errCh:
 		return fmt.Errorf("Send failed: %w", err)

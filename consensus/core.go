@@ -246,10 +246,9 @@ func (c *Core) make_vote(block *Block) *vote {
 	safetyRule1 := block.Round > c.lastVotedRound
 	safetyRule2 := block.Qc.Round+1 == block.Round
 	if tc := block.Tc; tc != nil {
-		canExtend := tc.Round+1 == block.Round && len(tc.Votes) != 0
-		if canExtend {
-			canExtend = block.Qc.Round >= slices.Max(tc.HighQCRounds()[:])
-		}
+		canExtend := tc.Round+1 == block.Round
+
+		canExtend = canExtend && block.Qc.Round >= slices.Max(tc.HighQCRounds()[:])
 		safetyRule2 = safetyRule2 || canExtend
 	}
 
@@ -280,7 +279,7 @@ func (c *Core) commit(block Block) error {
 		}
 		ancestor, err := c.synchronizer.getParentBlock(parent)
 		if err != nil {
-			return fmt.Errorf("missing ancestor %v of %v: %w", parent.Digest(), block.Digest(), err)
+			panic(err)
 		}
 		parent = ancestor
 	}
@@ -288,7 +287,7 @@ func (c *Core) commit(block Block) error {
 	c.lastCommittedRound = block.Round
 
 	for digest, round := range c.executed {
-		if round <= c.lastCommittedRound {
+		if round < c.lastCommittedRound {
 			delete(c.executed, digest)
 		}
 	}
@@ -585,10 +584,6 @@ func (c *Core) deliverVote(vote *vote, blockRound Round) {
 
 func (c *Core) handleProposal(block *Block) error {
 	digest := block.Digest()
-
-	if block.Round < c.round {
-		return nil
-	}
 
 	if block.Author != c.leaderElector.getLeader(block.Round) {
 		return fmt.Errorf("Wrong leader %v for block %v in round %v", block.Author, digest, block.Round)

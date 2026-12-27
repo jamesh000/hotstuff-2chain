@@ -77,31 +77,26 @@ func (s *synchronizer) run() {
 
 					missing = append(missing, d)
 
-					cancelHandler := make(chan struct{}, 1)
-					go func(d crypto.Digest, cancel <-chan struct{}) {
+					cancelHandler := make(chan struct{})
+					go func() {
 						resultCh := s.store.NotifyReadChannel(d[:])
 						select {
 						case result := <-resultCh:
 							if result.Err != nil {
 								log.Println(result.Err)
+								return
 							}
-							// Tell the synchronizer to stop tracking it even if
-							// waiting for the write failed.
 							waiting <- d
-						case <-cancel:
+						case <-cancelHandler:
 							return
 						}
-					}(d, cancelHandler)
+					}()
 
 					s.pending[d] = batchInfo{
 						round:     s.round,
 						c:         cancelHandler,
 						timestamp: now,
 					}
-				}
-
-				if len(missing) == 0 {
-					continue
 				}
 
 				address, ok := s.committee.MempoolAddress(msg.Target)
@@ -131,10 +126,7 @@ func (s *synchronizer) run() {
 				gcRound := s.round - s.gcDepth
 				for d, info := range s.pending {
 					if info.round < gcRound {
-						select {
-						case info.c <- struct{}{}:
-						default:
-						}
+						info.c <- struct{}{}
 						delete(s.pending, d)
 					}
 				}
@@ -150,8 +142,6 @@ func (s *synchronizer) run() {
 			for d, info := range s.pending {
 				if info.timestamp+int64(s.syncRetryDelay) < now {
 					retry = append(retry, d)
-					info.timestamp = now
-					s.pending[d] = info
 				}
 			}
 

@@ -1,8 +1,6 @@
 package consensus
 
 import (
-	"fmt"
-
 	pb "github.com/jamesh000/hotstuff-2chain/consensuspb"
 	"github.com/jamesh000/hotstuff-2chain/crypto"
 )
@@ -30,10 +28,6 @@ func (b Block) toProto() *pb.Block {
 }
 
 func blockFromProto(pblock *pb.Block) (*Block, error) {
-	if pblock == nil {
-		return nil, fmt.Errorf("missing block")
-	}
-
 	payloadDigests := make([]crypto.Digest, len(pblock.Payload))
 	for i, digestBytes := range pblock.Payload {
 		d, err := new(crypto.Digest).FromBytes(digestBytes)
@@ -100,10 +94,6 @@ func (qc QC) toProto() *pb.QC {
 }
 
 func qcFromProto(pqc *pb.QC) (*QC, error) {
-	if pqc == nil {
-		return nil, fmt.Errorf("missing QC")
-	}
-
 	voters := make([]crypto.PublicKey, len(pqc.Voters))
 	for i, voter := range pqc.Voters {
 		unmarshalledVoter, err := new(crypto.PublicKey).FromBytes(voter)
@@ -142,29 +132,16 @@ func (tc TC) toProto() *pb.TC {
 		}
 	}
 
-	highQCs := make([][]byte, len(tc.HighQCs))
-	for i, hash := range tc.HighQCs {
-		highQCs[i] = hash[:]
-	}
-
 	return &pb.TC{
 		Round:     tc.Round,
 		Atrs:      atrs,
-		HighQCs:   highQCs,
 		Signature: tc.Signature[:],
 	}
 }
 
 func tcFromProto(ptc *pb.TC) (*TC, error) {
-	if ptc == nil {
-		return nil, fmt.Errorf("missing TC")
-	}
-
 	atrs := make([]authorityTimeoutRound, len(ptc.Atrs))
 	for i, atr := range ptc.Atrs {
-		if atr == nil {
-			return nil, fmt.Errorf("missing timeout vote")
-		}
 		atrName, err := new(crypto.PublicKey).FromBytes(atr.Name)
 		if err != nil {
 			return nil, err
@@ -178,15 +155,6 @@ func tcFromProto(ptc *pb.TC) (*TC, error) {
 		atrs[i] = unmarshalledAttr
 	}
 
-	highQCs := make([]crypto.Digest, len(ptc.HighQCs))
-	for i, hashBytes := range ptc.HighQCs {
-		hash, err := new(crypto.Digest).FromBytes(hashBytes)
-		if err != nil {
-			return nil, err
-		}
-		highQCs[i] = *hash
-	}
-
 	sigValue, err := new(crypto.Signature).FromBytes(ptc.Signature)
 	if err != nil {
 		return nil, err
@@ -195,7 +163,6 @@ func tcFromProto(ptc *pb.TC) (*TC, error) {
 	return &TC{
 			Round:     ptc.Round,
 			Votes:     atrs,
-			HighQCs:   highQCs,
 			Signature: *sigValue,
 		},
 		nil
@@ -211,10 +178,6 @@ func (v vote) toProto() *pb.Vote {
 }
 
 func voteFromProto(pvote *pb.Vote) (*vote, error) {
-	if pvote == nil {
-		return nil, fmt.Errorf("missing vote")
-	}
-
 	hashValue, err := new(crypto.Digest).FromBytes(pvote.Hash)
 	if err != nil {
 		return nil, err
@@ -249,10 +212,6 @@ func (t timeout) toProto() *pb.Timeout {
 }
 
 func timeoutFromProto(ptimeout *pb.Timeout) (*timeout, error) {
-	if ptimeout == nil {
-		return nil, fmt.Errorf("missing timeout")
-	}
-
 	highQC, err := qcFromProto(ptimeout.HighQC)
 	if err != nil {
 		return nil, err

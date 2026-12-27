@@ -396,12 +396,10 @@ func (x *Vote) GetSignature() []byte {
 }
 
 type TC struct {
-	state     protoimpl.MessageState      `protogen:"open.v1"`
-	Round     uint64                      `protobuf:"varint,1,opt,name=round,proto3" json:"round,omitempty"`
-	Atrs      []*TC_AuthorityTimeoutRound `protobuf:"bytes,2,rep,name=atrs,proto3" json:"atrs,omitempty"`
-	Signature []byte                      `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
-	// highQC hashes of the voters, in the same order as atrs
-	HighQCs       [][]byte `protobuf:"bytes,4,rep,name=highQCs,proto3" json:"highQCs,omitempty"`
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Round         uint64                      `protobuf:"varint,1,opt,name=round,proto3" json:"round,omitempty"`
+	Atrs          []*TC_AuthorityTimeoutRound `protobuf:"bytes,2,rep,name=atrs,proto3" json:"atrs,omitempty"`
+	Signature     []byte                      `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -453,13 +451,6 @@ func (x *TC) GetAtrs() []*TC_AuthorityTimeoutRound {
 func (x *TC) GetSignature() []byte {
 	if x != nil {
 		return x.Signature
-	}
-	return nil
-}
-
-func (x *TC) GetHighQCs() [][]byte {
-	if x != nil {
-		return x.HighQCs
 	}
 	return nil
 }
@@ -971,12 +962,11 @@ const file_consensus_proto_rawDesc = "" +
 	"\x04hash\x18\x01 \x01(\fR\x04hash\x12\x14\n" +
 	"\x05round\x18\x02 \x01(\x04R\x05round\x12\x16\n" +
 	"\x06author\x18\x03 \x01(\fR\x06author\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\fR\tsignature\"\xce\x01\n" +
+	"\tsignature\x18\x04 \x01(\fR\tsignature\"\xb4\x01\n" +
 	"\x02TC\x12\x14\n" +
 	"\x05round\x18\x01 \x01(\x04R\x05round\x127\n" +
 	"\x04atrs\x18\x02 \x03(\v2#.consensus.TC.AuthorityTimeoutRoundR\x04atrs\x12\x1c\n" +
-	"\tsignature\x18\x03 \x01(\fR\tsignature\x12\x18\n" +
-	"\ahighQCs\x18\x04 \x03(\fR\ahighQCs\x1aA\n" +
+	"\tsignature\x18\x03 \x01(\fR\tsignature\x1aA\n" +
 	"\x15AuthorityTimeoutRound\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\fR\x04name\x12\x14\n" +
 	"\x05round\x18\x02 \x01(\x04R\x05round\"|\n" +

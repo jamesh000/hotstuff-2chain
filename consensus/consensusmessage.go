@@ -149,18 +149,12 @@ func DeserializeConsensusMessage(data []byte) (consensusMessage, error) {
 
 	switch msg := pmsg.Message.(type) {
 	case *pb.ConsensusMessage_Testfield:
-		if msg.Testfield == nil {
-			return nil, fmt.Errorf("missing test message")
-		}
 		newTestMsg := &testMessage{
 			message: msg.Testfield.Messagetext,
 		}
 
 		return newTestMsg, nil
 	case *pb.ConsensusMessage_Proposal:
-		if msg.Proposal == nil {
-			return nil, fmt.Errorf("missing proposal")
-		}
 		proposedBlock, err := blockFromProto(msg.Proposal.ProposedBlock)
 		if err != nil {
 			return nil, err
@@ -168,9 +162,6 @@ func DeserializeConsensusMessage(data []byte) (consensusMessage, error) {
 
 		return &proposeMessage{*proposedBlock}, nil
 	case *pb.ConsensusMessage_VMessage:
-		if msg.VMessage == nil {
-			return nil, fmt.Errorf("missing vote message")
-		}
 		vote, err := voteFromProto(msg.VMessage.V)
 		if err != nil {
 			return nil, err
@@ -178,9 +169,6 @@ func DeserializeConsensusMessage(data []byte) (consensusMessage, error) {
 
 		return &voteMessage{*vote}, nil
 	case *pb.ConsensusMessage_TMessage:
-		if msg.TMessage == nil {
-			return nil, fmt.Errorf("missing timeout message")
-		}
 		timeout, err := timeoutFromProto(msg.TMessage.T)
 		if err != nil {
 			return nil, err
@@ -188,9 +176,6 @@ func DeserializeConsensusMessage(data []byte) (consensusMessage, error) {
 
 		return &timeoutMessage{*timeout}, nil
 	case *pb.ConsensusMessage_TcMessage:
-		if msg.TcMessage == nil {
-			return nil, fmt.Errorf("missing TC message")
-		}
 		tc, err := tcFromProto(msg.TcMessage.TimeoutCert)
 		if err != nil {
 			return nil, err
@@ -198,9 +183,6 @@ func DeserializeConsensusMessage(data []byte) (consensusMessage, error) {
 
 		return &tcMessage{*tc}, nil
 	case *pb.ConsensusMessage_SrMessage:
-		if msg.SrMessage == nil {
-			return nil, fmt.Errorf("missing sync request")
-		}
 		missing, err := new(crypto.Digest).FromBytes(msg.SrMessage.Digest)
 		if err != nil {
 			return nil, err

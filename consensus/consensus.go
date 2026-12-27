@@ -108,7 +108,7 @@ func (c ConsensusReceiverHandler) Dispatch(writer msgio.WriteCloser, msg []byte)
 	// Deserialize the message
 	consensusMsg, err := DeserializeConsensusMessage(msg)
 	if err != nil {
-		return fmt.Errorf("invalid consensus message: %w", err)
+		panic(err)
 	}
 
 	// Parse the message
