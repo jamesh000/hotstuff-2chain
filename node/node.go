@@ -1,11 +1,9 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
-	"slices"
 
 	"github.com/jamesh000/hotstuff-2chain/archive"
 	"github.com/jamesh000/hotstuff-2chain/consensus"
@@ -19,25 +17,12 @@ import (
 
 const CHANNEL_CAPACITY = 1000
 
-// CommittedBlocksTopic is the pubsub topic on which nodes broadcast
-// committed blocks for clients that follow the chain.
-const CommittedBlocksTopic = "committed-blocks"
-
-// commitBroadcasters is the number of authorities that broadcast each
-// committed block. If a committee has fewer authorities, all of them
-// broadcast.
-const commitBroadcasters = 3
-
 type Node struct {
 	// commit receives blocks once consensus has committed them and the
 	// archive has stored them
 	commit  chan consensus.Block
 	store   store.Store
 	archive *archive.Archive
-
-	name          crypto.PublicKey
-	authorities   []crypto.PublicKey
-	commitsPubsub *network.Pubsub
 }
 
 func NewNode(committeeFile string, keyFile string, storePath string, parameterFile *string) (*Node, error) {
@@ -89,11 +74,6 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 		return nil, err
 	}
 
-	commitsPubsub, err := network.NewPubsub(context.Background(), host, CommittedBlocksTopic)
-	if err != nil {
-		return nil, err
-	}
-
 	// Spawned before consensus so it catches up to the committed tip as it
 	// was before consensus commits anything new
 	arch, err := archive.Spawn(storePath+".archive", *store, stateClient.Tip().Digest, host, consensusCommit, commit)
@@ -126,14 +106,7 @@ func NewNode(committeeFile string, keyFile string, storePath string, parameterFi
 	)
 
 	log.Printf("Node %v successfully booted\n", name)
-	return &Node{
-		commit:        commit,
-		store:         *store,
-		archive:       arch,
-		name:          name,
-		authorities:   sortedAuthorities(committee.Consensus),
-		commitsPubsub: commitsPubsub,
-	}, nil
+	return &Node{commit: commit, store: *store, archive: arch}, nil
 }
 
 // Commits returns the channel of blocks as they are committed. It is closed
@@ -203,61 +176,5 @@ func (n *Node) ProcessBlocks() {
 		if block.Round%100 == 0 {
 			fmt.Printf("Round %v reached\n", block.Round)
 		}
-
-		n.broadcastBlock(block)
 	}
-}
-
-// broadcastBlock publishes block on the committed blocks topic if this node
-// is one of the authorities selected to broadcast it.
-func (n *Node) broadcastBlock(block consensus.Block) {
-	if n.commitsPubsub == nil || !broadcastsForRound(n.authorities, n.name, block.Round) {
-		return
-	}
-
-	data, err := block.Serialize()
-	if err != nil {
-		log.Printf("Node: failed to serialize committed block %v: %v\n", block.Digest(), err)
-		return
-	}
-
-	if err := n.commitsPubsub.Publish(context.Background(), data); err != nil {
-		log.Printf("Node: failed to broadcast committed block %v: %v\n", block.Digest(), err)
-	}
-}
-
-// sortedAuthorities returns the committee's authorities ordered by public key.
-func sortedAuthorities(committee consensus.Committee) []crypto.PublicKey {
-	keys := make([]crypto.PublicKey, 0, committee.Size())
-	for key := range committee.Authorities {
-		keys = append(keys, key)
-	}
-
-	slices.SortFunc(keys, func(a, b crypto.PublicKey) int {
-		return bytes.Compare(a[:], b[:])
-	})
-
-	return keys
-}
-
-// broadcastsForRound reports whether name is one of the authorities that
-// broadcasts the committed block at round. The authorities must be sorted by
-// public key. Up to three consecutive authorities are chosen, starting at
-// round mod len(authorities), so the work rotates across the committee as
-// rounds increase. If there are fewer than three authorities, all of them
-// broadcast.
-func broadcastsForRound(authorities []crypto.PublicKey, name crypto.PublicKey, round consensus.Round) bool {
-	count := min(commitBroadcasters, len(authorities))
-	if count == 0 {
-		return false
-	}
-
-	start := int(round % uint64(len(authorities)))
-	for i := range count {
-		if authorities[(start+i)%len(authorities)] == name {
-			return true
-		}
-	}
-
-	return false
 }
