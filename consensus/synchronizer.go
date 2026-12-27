@@ -75,6 +75,7 @@ func NewSynchronizer(
 					now := time.Now().UnixMilli()
 					if timestamp+int64(syncRetryDelay) < now {
 						log.Printf("Requesting sync for block %v (retry)\n", digest)
+						requests[digest] = now
 
 						_, addresses := committee.BroadcastAddresses(name)
 						message, err := (syncRequestMessage{digest, name}).SerializeConsensusMessage()
@@ -135,7 +136,7 @@ func (s Synchronizer) getAncestors(block *Block) (*Block, *Block, error) {
 
 	b0, err := s.getParentBlock(b1)
 	if err != nil {
-		log.Fatal("We should have all ancestors of delivered blocks")
+		return nil, nil, err
 	}
 
 	return b0, b1, nil

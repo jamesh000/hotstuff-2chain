@@ -72,6 +72,8 @@ message TC {
         uint64 round = 1;
         repeated AuthorityTimeoutRound atrs = 2;
         bytes signature = 3;
+        // highQC hashes of the voters, in the same order as atrs
+        repeated bytes highQCs = 4;
 }
 
 message Timeout {

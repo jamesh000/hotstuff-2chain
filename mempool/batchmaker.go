@@ -120,6 +120,7 @@ func (bm *batchMaker) seal() {
 
 	sealed := SerializeBatch(bm.currentBatch)
 	bm.currentBatch = make(Batch, 0, 2*bm.batchSize)
+	bm.currentBatchSize = 0
 
 	message := batchMessage{sealed}
 	serialized, err := message.serializeMempoolMessage()

@@ -82,26 +82,26 @@ func (maker *qcMaker) append(v vote, committee Committee) (*QC, error) {
 	if _, ok := maker.used[v.author]; ok {
 		return nil, fmt.Errorf("Authority %v appears multiple times", v.author)
 	}
-	maker.used[v.author] = struct{}{}
-
-	maker.voters = append(maker.voters, v.author)
-	maker.weight += committee.Stake(v.author)
 
 	err := maker.aggregateSig.Add(v.signature)
 	if err != nil {
 		return nil, err
 	}
 
+	maker.used[v.author] = struct{}{}
+	maker.voters = append(maker.voters, v.author)
+	maker.weight += committee.Stake(v.author)
+
 	if maker.weight >= committee.QuorumThreshold() {
 		//log.Printf("Making a new QC with vote %v\n, voters %v", v, maker.voters)
-		maker.weight = 0
-		return &QC{
-				Hash:      v.hash,
-				Round:     v.round,
-				Voters:    maker.voters,
-				Signature: maker.aggregateSig.ToSignature(),
-			},
-			nil
+		qc := &QC{
+			Hash:      v.hash,
+			Round:     v.round,
+			Voters:    append([]crypto.PublicKey(nil), maker.voters...),
+			Signature: maker.aggregateSig.ToSignature(),
+		}
+		*maker = *NewQcMaker()
+		return qc, nil
 	}
 	return nil, nil
 }
@@ -109,15 +109,17 @@ func (maker *qcMaker) append(v vote, committee Committee) (*QC, error) {
 type tcMaker struct {
 	weight       Stake
 	votes        []authorityTimeoutRound
+	highQCs      []crypto.Digest
 	used         map[crypto.PublicKey]struct{}
 	aggregateSig crypto.AggregateSignature
 }
 
 func NewTcMaker() *tcMaker {
 	return &tcMaker{
-		weight: 0,
-		votes:  make([]authorityTimeoutRound, 0, quorumSizeGuess),
-		used:   make(map[crypto.PublicKey]struct{}),
+		weight:  0,
+		votes:   make([]authorityTimeoutRound, 0, quorumSizeGuess),
+		highQCs: make([]crypto.Digest, 0, quorumSizeGuess),
+		used:    make(map[crypto.PublicKey]struct{}),
 	}
 }
 
@@ -125,24 +127,26 @@ func (maker *tcMaker) append(t timeout, committee Committee) (*TC, error) {
 	if _, ok := maker.used[t.author]; ok {
 		return nil, fmt.Errorf("Authority %v appears multiple times", t.author)
 	}
-	maker.used[t.author] = struct{}{}
-
-	maker.votes = append(maker.votes, authorityTimeoutRound{t.author, t.highQC.Round})
-	maker.weight += committee.Stake(t.author)
 
 	err := maker.aggregateSig.Add(t.signature)
 	if err != nil {
 		return nil, err
 	}
 
+	maker.used[t.author] = struct{}{}
+	maker.votes = append(maker.votes, authorityTimeoutRound{t.author, t.highQC.Round})
+	maker.highQCs = append(maker.highQCs, t.highQC.Hash)
+	maker.weight += committee.Stake(t.author)
+
 	if maker.weight >= committee.QuorumThreshold() {
-		maker.weight = 0
-		return &TC{
-				Round:     t.round,
-				Votes:     maker.votes,
-				Signature: maker.aggregateSig.ToSignature(),
-			},
-			nil
+		tc := &TC{
+			Round:     t.round,
+			Votes:     append([]authorityTimeoutRound(nil), maker.votes...),
+			HighQCs:   append([]crypto.Digest(nil), maker.highQCs...),
+			Signature: maker.aggregateSig.ToSignature(),
+		}
+		*maker = *NewTcMaker()
+		return tc, nil
 	}
 	return nil, nil
 }

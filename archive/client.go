@@ -78,6 +78,10 @@ func (c *Client) Tip(ctx context.Context, pid peer.ID) (Tip, error) {
 // Blocks returns up to maxCount blocks starting at height start. The node may
 // return fewer, and returns none if start is past its tip.
 func (c *Client) Blocks(ctx context.Context, pid peer.ID, start, maxCount uint64) ([]consensus.Block, error) {
+	if maxCount == 0 || maxCount > MaxBlocksPerResponse {
+		maxCount = MaxBlocksPerResponse
+	}
+
 	resp, err := c.request(ctx, pid, &pb.ArchiveRequest{Request: &pb.ArchiveRequest_Blocks_{
 		Blocks: &pb.ArchiveRequest_Blocks{Start: start, MaxCount: maxCount},
 	}})

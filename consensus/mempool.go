@@ -112,15 +112,16 @@ func SpawnPayloadWaiter(store store.Store, rxMessage <-chan PayloadWaiterMessage
 }
 
 type waiterResult struct {
-	block *Block
-	err   error
+	block  *Block
+	digest crypto.Digest
+	err    error
 }
 
 func spawnWaiter(missing []crypto.Digest, store store.Store, deliver *Block, handler chan struct{}, result chan<- waiterResult) {
 	go func() {
 		remaining := len(missing)
 		if remaining == 0 {
-			result <- waiterResult{deliver, nil}
+			result <- waiterResult{block: deliver}
 			return
 		}
 
@@ -136,7 +137,7 @@ func spawnWaiter(missing []crypto.Digest, store store.Store, deliver *Block, han
 			select {
 			case err := <-errCh:
 				if err != nil {
-					result <- waiterResult{nil, err}
+					result <- waiterResult{digest: deliver.Digest(), err: err}
 					return
 				}
 				remaining--
@@ -145,7 +146,7 @@ func spawnWaiter(missing []crypto.Digest, store store.Store, deliver *Block, han
 			}
 		}
 
-		result <- waiterResult{deliver, nil}
+		result <- waiterResult{block: deliver}
 	}()
 }
 
@@ -183,6 +184,7 @@ func (pw PayloadWaiter) run() {
 		case result := <-resultCh:
 			if result.err != nil {
 				log.Println(result.err)
+				delete(pending, result.digest)
 			} else {
 				delete(pending, result.block.Digest())
 				pw.txLoopback <- *result.block

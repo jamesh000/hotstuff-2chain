@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 
 	jmt "github.com/jamesh000/SimpleJMT"
 	pb "github.com/jamesh000/hotstuff-2chain/consensuspb"
@@ -77,6 +78,12 @@ func (b Block) Verify(committee Committee) error {
 		if err != nil {
 			return fmt.Errorf("%v is not valid: %w", b, err)
 		}
+		if b.Tc.Round+1 != b.Round {
+			return fmt.Errorf("%v has a TC for round %v", b, b.Tc.Round)
+		}
+		if b.Qc.Round < slices.Max(b.Tc.HighQCRounds()) {
+			return fmt.Errorf("%v extends a QC lower than its TC's high QC", b)
+		}
 	}
 
 	return nil
@@ -85,12 +92,42 @@ func (b Block) Verify(committee Committee) error {
 func (b Block) Digest() crypto.Digest {
 	buf := bytes.Buffer{}
 
+	encodeUint := func(v uint64) {
+		binary.Write(&buf, binary.BigEndian, v)
+	}
+
 	buf.Write(b.Author[:])
-	binary.Write(&buf, binary.BigEndian, b.Round)
+	encodeUint(b.Round)
+	encodeUint(uint64(len(b.Payload)))
 	for _, p := range b.Payload {
 		buf.Write(p[:])
 	}
+
 	buf.Write(b.Qc.Hash[:])
+	encodeUint(b.Qc.Round)
+	encodeUint(uint64(len(b.Qc.Voters)))
+	for _, voter := range b.Qc.Voters {
+		buf.Write(voter[:])
+	}
+	buf.Write(b.Qc.Signature[:])
+
+	if b.Tc == nil {
+		buf.WriteByte(0)
+	} else {
+		buf.WriteByte(1)
+		encodeUint(b.Tc.Round)
+		encodeUint(uint64(len(b.Tc.Votes)))
+		for _, vote := range b.Tc.Votes {
+			buf.Write(vote.name[:])
+			encodeUint(vote.round)
+		}
+		encodeUint(uint64(len(b.Tc.HighQCs)))
+		for _, hash := range b.Tc.HighQCs {
+			buf.Write(hash[:])
+		}
+		buf.Write(b.Tc.Signature[:])
+	}
+
 	buf.Write(b.StateRoot[:])
 
 	return crypto.NewDigest(buf.Bytes())
@@ -272,6 +309,10 @@ func (t timeout) Verify(committee Committee) error {
 		}
 	}
 
+	if t.highQC.Round >= t.round {
+		return fmt.Errorf("Timeout %v reports a high QC from round %v", t, t.highQC.Round)
+	}
+
 	return nil
 }
 
@@ -280,6 +321,7 @@ func (t timeout) Digest() crypto.Digest {
 
 	binary.Write(&buf, binary.BigEndian, t.round)
 	binary.Write(&buf, binary.BigEndian, t.highQC.Round)
+	buf.Write(t.highQC.Hash[:])
 
 	return crypto.NewDigest(buf.Bytes())
 }
@@ -294,12 +336,18 @@ type authorityTimeoutRound struct {
 }
 
 type TC struct {
-	Round     Round
-	Votes     []authorityTimeoutRound
+	Round Round
+	Votes []authorityTimeoutRound
+	// HighQCs are the high QC hashes of the voters, in the same order as Votes
+	HighQCs   []crypto.Digest
 	Signature crypto.Signature
 }
 
 func (tc TC) Verify(committee Committee) error {
+	if len(tc.Votes) == 0 {
+		return fmt.Errorf("%v has no votes", tc)
+	}
+
 	weight := Stake(0)
 	used := make(map[crypto.PublicKey]struct{})
 	for _, toVote := range tc.Votes {
@@ -312,6 +360,10 @@ func (tc TC) Verify(committee Committee) error {
 			return fmt.Errorf("Unknown authority %v", toVote.name)
 		}
 
+		if toVote.round >= tc.Round {
+			return fmt.Errorf("%v has a high QC from round %v", tc, toVote.round)
+		}
+
 		used[toVote.name] = struct{}{}
 		weight += votingRights
 	}
@@ -322,10 +374,15 @@ func (tc TC) Verify(committee Committee) error {
 
 	authorities := make([]crypto.PublicKey, 0, len(tc.Votes))
 	digests := make([]crypto.Digest, 0, len(tc.Votes))
-	for _, vote := range tc.Votes {
+	for i, vote := range tc.Votes {
 		buf := bytes.Buffer{}
 		binary.Write(&buf, binary.BigEndian, tc.Round)
 		binary.Write(&buf, binary.BigEndian, vote.round)
+		var highQCHash crypto.Digest
+		if i < len(tc.HighQCs) {
+			highQCHash = tc.HighQCs[i]
+		}
+		buf.Write(highQCHash[:])
 
 		digests = append(digests, crypto.NewDigest(buf.Bytes()))
 		authorities = append(authorities, vote.name)

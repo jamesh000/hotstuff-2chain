@@ -463,6 +463,11 @@ func (s *State) processCommits() {
 
 		block, ok := s.speculative[digest]
 		if !ok {
+			if _, dropped := s.dropped[digest]; dropped {
+				log.Printf("State: committed block %v was dropped; ignoring\n", digest)
+				s.commitQueue = s.commitQueue[1:]
+				continue
+			}
 			// wait for it to be executed
 			break
 		}
